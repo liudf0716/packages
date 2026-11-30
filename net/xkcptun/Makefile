@@ -12,6 +12,8 @@ PKG_RELEASE:=1
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/liudf0716/xkcptun.git
+# NOTE: Bump PKG_SOURCE_VERSION + PKG_MIRROR_HASH (via update-pkg-hash.sh) once
+# upstream xkcptun PR (v2 HMAC auth & allow_legacy_udp/unauth) is merged.
 PKG_SOURCE_DATE:=2026-11-29
 PKG_SOURCE_VERSION:=149dd2a8131ce758830ab98b50b19de33078c3fe
 PKG_MIRROR_HASH:=e3b285f232bb7132b6471e79f78d806407b8ba8ff8b5576afe2b7c803f8a954a

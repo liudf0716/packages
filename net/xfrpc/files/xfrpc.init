@@ -12,47 +12,71 @@ NAME=xfrpc
 PROG=/usr/bin/$NAME
 
 
-# Helper: append a TOML key=value string pair to the config file (escaping \ and ").
-toml_kv() {
-	[ -n "$2" ] && {
-		local escaped
-		escaped=$(printf '%s' "$2" | sed 's/\\/\\\\/g; s/"/\\"/g')
-		echo "$1 = \"$escaped\"" >> "$3"
-	}
+# Helper: escape backslashes, double quotes, and control chars for TOML basic strings.
+toml_escape() {
+	TOML_RAW="$1" awk 'BEGIN {
+		s = ENVIRON["TOML_RAW"]
+		out = ""
+		for (i = 1; i <= length(s); i++) {
+			ch = substr(s, i, 1)
+			if (ch == "\\") out = out "\\\\"
+			else if (ch == "\"") out = out "\\\""
+			else if (ch == "\r") out = out "\\r"
+			else if (ch == "\n") out = out "\\n"
+			else if (ch == "\t") out = out "\\t"
+			else out = out ch
+		}
+		printf "%s", out
+	}'
 }
 
-# Helper: append a TOML integer key=value pair.
+# Helper: append a TOML key=value string pair to the config file.
+toml_kv() {
+	[ -n "$2" ] && printf '%s = "%s"\n' "$1" "$(toml_escape "$2")" >> "$3"
+}
+
+# Helper: append a TOML non-negative integer key=value pair.
 toml_kv_int() {
-	[ -n "$2" ] && echo "$1 = $2" >> "$3"
+	case "$2" in
+		''|*[!0-9]*) return 0 ;;
+	esac
+	printf '%s = %s\n' "$1" "$2" >> "$3"
 }
 
 handle_xfrpc() {
 	local section="$1"
 	local config="$2"
 
-	local server_addr=$(uci get xfrpc.${section}.server_addr 2>/dev/null)
-	local server_port=$(uci get xfrpc.${section}.server_port 2>/dev/null)
-	local token=$(uci get xfrpc.${section}.token 2>/dev/null)
-	local tcp_mux=$(uci get xfrpc.${section}.tcp_mux 2>/dev/null)
-	local protocol=$(uci get xfrpc.${section}.protocol 2>/dev/null)
-	local quic_bind_port=$(uci get xfrpc.${section}.quic_bind_port 2>/dev/null)
-	local heartbeat_interval=$(uci get xfrpc.${section}.heartbeat_interval 2>/dev/null)
-	local heartbeat_timeout=$(uci get xfrpc.${section}.heartbeat_timeout 2>/dev/null)
-	local tls_enable=$(uci get xfrpc.${section}.tls_enable 2>/dev/null)
-	local tls_cert_file=$(uci get xfrpc.${section}.tls_cert_file 2>/dev/null)
-	local tls_key_file=$(uci get xfrpc.${section}.tls_key_file 2>/dev/null)
-	local tls_trusted_ca_file=$(uci get xfrpc.${section}.tls_trusted_ca_file 2>/dev/null)
-	local tls_server_name=$(uci get xfrpc.${section}.tls_server_name 2>/dev/null)
+	local server_addr server_port token tcp_mux protocol quic_bind_port
+	local heartbeat_interval heartbeat_timeout tls_enable tls_cert_file
+	local tls_key_file tls_trusted_ca_file tls_server_name
+	local auth_method oidc_client_id oidc_client_secret oidc_audience
+	local oidc_scope oidc_token_endpoint_url oidc_trusted_ca_file
+	local oidc_insecure_skip_verify
+
+	server_addr=$(uci get "xfrpc.${section}.server_addr" 2>/dev/null)
+	server_port=$(uci get "xfrpc.${section}.server_port" 2>/dev/null)
+	token=$(uci get "xfrpc.${section}.token" 2>/dev/null)
+	tcp_mux=$(uci get "xfrpc.${section}.tcp_mux" 2>/dev/null)
+	protocol=$(uci get "xfrpc.${section}.protocol" 2>/dev/null)
+	quic_bind_port=$(uci get "xfrpc.${section}.quic_bind_port" 2>/dev/null)
+	heartbeat_interval=$(uci get "xfrpc.${section}.heartbeat_interval" 2>/dev/null)
+	heartbeat_timeout=$(uci get "xfrpc.${section}.heartbeat_timeout" 2>/dev/null)
+	tls_enable=$(uci get "xfrpc.${section}.tls_enable" 2>/dev/null)
+	tls_cert_file=$(uci get "xfrpc.${section}.tls_cert_file" 2>/dev/null)
+	tls_key_file=$(uci get "xfrpc.${section}.tls_key_file" 2>/dev/null)
+	tls_trusted_ca_file=$(uci get "xfrpc.${section}.tls_trusted_ca_file" 2>/dev/null)
+	tls_server_name=$(uci get "xfrpc.${section}.tls_server_name" 2>/dev/null)
 
 	# OIDC settings
-	local auth_method=$(uci get xfrpc.${section}.auth_method 2>/dev/null)
-	local oidc_client_id=$(uci get xfrpc.${section}.oidc_client_id 2>/dev/null)
-	local oidc_client_secret=$(uci get xfrpc.${section}.oidc_client_secret 2>/dev/null)
-	local oidc_audience=$(uci get xfrpc.${section}.oidc_audience 2>/dev/null)
-	local oidc_scope=$(uci get xfrpc.${section}.oidc_scope 2>/dev/null)
-	local oidc_token_endpoint_url=$(uci get xfrpc.${section}.oidc_token_endpoint_url 2>/dev/null)
-	local oidc_trusted_ca_file=$(uci get xfrpc.${section}.oidc_trusted_ca_file 2>/dev/null)
-	local oidc_insecure_skip_verify=$(uci get xfrpc.${section}.oidc_insecure_skip_verify 2>/dev/null)
+	auth_method=$(uci get "xfrpc.${section}.auth_method" 2>/dev/null)
+	oidc_client_id=$(uci get "xfrpc.${section}.oidc_client_id" 2>/dev/null)
+	oidc_client_secret=$(uci get "xfrpc.${section}.oidc_client_secret" 2>/dev/null)
+	oidc_audience=$(uci get "xfrpc.${section}.oidc_audience" 2>/dev/null)
+	oidc_scope=$(uci get "xfrpc.${section}.oidc_scope" 2>/dev/null)
+	oidc_token_endpoint_url=$(uci get "xfrpc.${section}.oidc_token_endpoint_url" 2>/dev/null)
+	oidc_trusted_ca_file=$(uci get "xfrpc.${section}.oidc_trusted_ca_file" 2>/dev/null)
+	oidc_insecure_skip_verify=$(uci get "xfrpc.${section}.oidc_insecure_skip_verify" 2>/dev/null)
 
 	# Warn if TLS enabled but client cert/key missing
 	if [ -n "$tls_enable" ] && [ "$tls_enable" != "0" ]; then
@@ -69,7 +93,7 @@ handle_xfrpc() {
 
 	# Auth
 	if [ "$auth_method" = "oidc" ]; then
-		echo "auth.method = \"oidc\"" >> "$config"
+		echo 'auth.method = "oidc"' >> "$config"
 		toml_kv "auth.oidc.clientID" "$oidc_client_id" "$config"
 		toml_kv "auth.oidc.clientSecret" "$oidc_client_secret" "$config"
 		toml_kv "auth.oidc.audience" "$oidc_audience" "$config"
@@ -78,13 +102,13 @@ handle_xfrpc() {
 		toml_kv "auth.oidc.trustedCaFile" "$oidc_trusted_ca_file" "$config"
 		[ "$oidc_insecure_skip_verify" = "1" ] && echo "auth.oidc.insecureSkipVerify = true" >> "$config"
 	elif [ -n "$token" ]; then
-		echo "auth.method = \"token\"" >> "$config"
+		echo 'auth.method = "token"' >> "$config"
 		toml_kv "auth.token" "$token" "$config"
 	fi
 
 	# Transport
 	toml_kv "transport.protocol" "$protocol" "$config"
-	if [ "$tcp_mux" = "0" ]; then
+	if [ "$tcp_mux" = "0" ] || [ "$tcp_mux" = "false" ]; then
 		echo "transport.tcpMux = false" >> "$config"
 	elif [ -n "$tcp_mux" ]; then
 		echo "transport.tcpMux = true" >> "$config"
@@ -108,8 +132,12 @@ handle_xfrpc() {
 handle_tcp() {
 	local section="$1"
 	local config="$2"
+	local enabled="" service_type="" local_ip="" local_port="" remote_port=""
+	local use_encryption="" use_compression="" health_check_type="" health_check_url=""
+	local health_check_interval="" health_check_timeout="" health_check_max_failed=""
+	local start_time="" end_time=""
 
-	uci_validate_section xfrpc tcp $section \
+	uci_validate_section xfrpc tcp "$section" \
 		'enabled:bool:1' \
 		'service_type:string' \
 		'local_ip:host' \
@@ -122,10 +150,10 @@ handle_tcp() {
 		'health_check_interval:uinteger' \
 		'health_check_timeout:uinteger' \
 		'health_check_max_failed:uinteger' \
-		'start_time:string' \
-		'end_time:string'
-	
-	[ $enabled = 0 ] && return
+		'start_time:uinteger' \
+		'end_time:uinteger' || return 1
+
+	[ "$enabled" = "0" ] && return
 
 	# Validate service_type if provided
 	if [ -n "$service_type" ]; then
@@ -139,8 +167,8 @@ handle_tcp() {
 	fi
 
 	echo "[[proxies]]" >> "$config"
-	echo "name = \"$section\"" >> "$config"
-	echo "type = \"tcp\"" >> "$config"
+	toml_kv "name" "$section" "$config"
+	echo 'type = "tcp"' >> "$config"
 	toml_kv "localIP" "$local_ip" "$config"
 	toml_kv_int "localPort" "$local_port" "$config"
 	toml_kv_int "remotePort" "$remote_port" "$config"
@@ -150,7 +178,7 @@ handle_tcp() {
 
 	# Health check
 	[ -n "$health_check_type" ] && {
-		echo "healthCheck.type = \"$health_check_type\"" >> "$config"
+		toml_kv "healthCheck.type" "$health_check_type" "$config"
 		toml_kv "healthCheck.path" "$health_check_url" "$config"
 		toml_kv_int "healthCheck.intervalSeconds" "$health_check_interval" "$config"
 		toml_kv_int "healthCheck.timeoutSeconds" "$health_check_timeout" "$config"
@@ -165,8 +193,12 @@ handle_tcp() {
 handle_udp() {
 	local section="$1"
 	local config="$2"
+	local enabled="" local_ip="" local_port="" remote_port=""
+	local use_encryption="" use_compression="" health_check_type="" health_check_url=""
+	local health_check_interval="" health_check_timeout="" health_check_max_failed=""
+	local start_time="" end_time=""
 
-	uci_validate_section xfrpc udp $section \
+	uci_validate_section xfrpc udp "$section" \
 		'enabled:bool:1' \
 		'local_ip:host' \
 		'local_port:uinteger' \
@@ -178,14 +210,14 @@ handle_udp() {
 		'health_check_interval:uinteger' \
 		'health_check_timeout:uinteger' \
 		'health_check_max_failed:uinteger' \
-		'start_time:string' \
-		'end_time:string'
+		'start_time:uinteger' \
+		'end_time:uinteger' || return 1
 
-	[ $enabled = 0 ] && return
+	[ "$enabled" = "0" ] && return
 
 	echo "[[proxies]]" >> "$config"
-	echo "name = \"$section\"" >> "$config"
-	echo "type = \"udp\"" >> "$config"
+	toml_kv "name" "$section" "$config"
+	echo 'type = "udp"' >> "$config"
 	toml_kv "localIP" "$local_ip" "$config"
 	toml_kv_int "localPort" "$local_port" "$config"
 	toml_kv_int "remotePort" "$remote_port" "$config"
@@ -194,7 +226,7 @@ handle_udp() {
 
 	# Health check
 	[ -n "$health_check_type" ] && {
-		echo "healthCheck.type = \"$health_check_type\"" >> "$config"
+		toml_kv "healthCheck.type" "$health_check_type" "$config"
 		toml_kv "healthCheck.path" "$health_check_url" "$config"
 		toml_kv_int "healthCheck.intervalSeconds" "$health_check_interval" "$config"
 		toml_kv_int "healthCheck.timeoutSeconds" "$health_check_timeout" "$config"
@@ -206,11 +238,48 @@ handle_udp() {
 	toml_kv_int "endTime" "$end_time" "$config"
 }
 
+append_custom_domains() {
+	local domains="$1"
+	local config="$2"
+	local arr=""
+	local d
+
+	[ -n "$domains" ] || return 0
+	for d in $domains; do
+		[ -n "$arr" ] && arr="$arr, "
+		arr="$arr\"$(toml_escape "$d")\""
+	done
+	printf 'customDomains = [%s]\n' "$arr" >> "$config"
+}
+
+append_header_pairs() {
+	local prefix="$1"
+	local pairs="$2"
+	local config="$3"
+	local entry key val
+
+	[ -n "$pairs" ] || return 0
+	printf '%s\n' "$pairs" | tr ',' '\n' | while IFS= read -r entry; do
+		case "$entry" in
+			*=*) ;;
+			*) continue ;;
+		esac
+		key="${entry%%=*}"
+		val="${entry#*=}"
+		key=$(printf '%s' "$key" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+		[ -n "$key" ] && printf '%s."%s" = "%s"\n' "$prefix" "$(toml_escape "$key")" "$(toml_escape "$val")" >> "$config"
+	done
+}
+
 handle_http() {
 	local section="$1"
 	local config="$2"
+	local enabled="" local_ip="" local_port="" custom_domains="" subdomain=""
+	local locations="" host_header_rewrite="" http_user="" http_pwd="" http_password=""
+	local request_headers="" response_headers="" use_encryption="" use_compression=""
+	local start_time="" end_time=""
 
-	uci_validate_section xfrpc http $section \
+	uci_validate_section xfrpc http "$section" \
 		'enabled:bool:1' \
 		'local_ip:host' \
 		'local_port:uinteger' \
@@ -226,28 +295,25 @@ handle_http() {
 		'use_encryption:bool:0' \
 		'use_compression:bool:0' \
 		'start_time:uinteger' \
-		'end_time:uinteger'
+		'end_time:uinteger' || return 1
 
 	[ "$enabled" = "0" ] && return
 
 	echo "[[proxies]]" >> "$config"
-	echo "name = \"$section\"" >> "$config"
-	echo "type = \"http\"" >> "$config"
+	toml_kv "name" "$section" "$config"
+	echo 'type = "http"' >> "$config"
 	toml_kv "localIP" "$local_ip" "$config"
 	toml_kv_int "localPort" "$local_port" "$config"
-	if [ -n "$custom_domains" ]; then
-		local arr=""
-		for d in $custom_domains; do
-			[ -n "$arr" ] && arr="$arr, "
-			arr="$arr\"$d\""
-		done
-		echo "customDomains = [$arr]" >> "$config"
-	fi
+	append_custom_domains "$custom_domains" "$config"
 	toml_kv "subdomain" "$subdomain" "$config"
 	toml_kv "locations" "$locations" "$config"
 	toml_kv "hostHeaderRewrite" "$host_header_rewrite" "$config"
 	toml_kv "httpUser" "$http_user" "$config"
 	toml_kv "httpPassword" "${http_pwd:-$http_password}" "$config"
+
+	# HTTP headers: dotted keys keep the active [[proxies]] table scope intact
+	append_header_pairs "requestHeaders.set" "$request_headers" "$config"
+	append_header_pairs "responseHeaders.set" "$response_headers" "$config"
 
 	[ "$use_encryption" = "1" ] && echo "transport.useEncryption = true" >> "$config"
 	[ "$use_compression" = "1" ] && echo "transport.useCompression = true" >> "$config"
@@ -255,27 +321,17 @@ handle_http() {
 	# Time-based proxy management (xfrpc unique)
 	toml_kv_int "startTime" "$start_time" "$config"
 	toml_kv_int "endTime" "$end_time" "$config"
-
-	# HTTP headers (sub-tables must be at end of [[proxies]] block)
-	if [ -n "$request_headers" ]; then
-		echo "[proxies.requestHeaders.set]" >> "$config"
-		echo "$request_headers" | tr ',' '\n' | while IFS='=' read -r key val; do
-			[ -n "$key" ] && toml_kv "$key" "$val" "$config"
-		done
-	fi
-	if [ -n "$response_headers" ]; then
-		echo "[proxies.responseHeaders.set]" >> "$config"
-		echo "$response_headers" | tr ',' '\n' | while IFS='=' read -r key val; do
-			[ -n "$key" ] && toml_kv "$key" "$val" "$config"
-		done
-	fi
 }
 
 handle_https() {
 	local section="$1"
 	local config="$2"
+	local enabled="" local_ip="" local_port="" custom_domains="" subdomain=""
+	local locations="" host_header_rewrite="" http_user="" http_pwd="" http_password=""
+	local request_headers="" response_headers="" use_encryption="" use_compression=""
+	local start_time="" end_time=""
 
-	uci_validate_section xfrpc https $section \
+	uci_validate_section xfrpc https "$section" \
 		'enabled:bool:1' \
 		'local_ip:host' \
 		'local_port:uinteger' \
@@ -291,28 +347,25 @@ handle_https() {
 		'use_encryption:bool:0' \
 		'use_compression:bool:0' \
 		'start_time:uinteger' \
-		'end_time:uinteger'
-	
+		'end_time:uinteger' || return 1
+
 	[ "$enabled" = "0" ] && return
 
 	echo "[[proxies]]" >> "$config"
-	echo "name = \"$section\"" >> "$config"
-	echo "type = \"https\"" >> "$config"
+	toml_kv "name" "$section" "$config"
+	echo 'type = "https"' >> "$config"
 	toml_kv "localIP" "$local_ip" "$config"
 	toml_kv_int "localPort" "$local_port" "$config"
-	if [ -n "$custom_domains" ]; then
-		local arr=""
-		for d in $custom_domains; do
-			[ -n "$arr" ] && arr="$arr, "
-			arr="$arr\"$d\""
-		done
-		echo "customDomains = [$arr]" >> "$config"
-	fi
+	append_custom_domains "$custom_domains" "$config"
 	toml_kv "subdomain" "$subdomain" "$config"
 	toml_kv "locations" "$locations" "$config"
 	toml_kv "hostHeaderRewrite" "$host_header_rewrite" "$config"
 	toml_kv "httpUser" "$http_user" "$config"
 	toml_kv "httpPassword" "${http_pwd:-$http_password}" "$config"
+
+	# HTTP headers: dotted keys keep the active [[proxies]] table scope intact
+	append_header_pairs "requestHeaders.set" "$request_headers" "$config"
+	append_header_pairs "responseHeaders.set" "$response_headers" "$config"
 
 	[ "$use_encryption" = "1" ] && echo "transport.useEncryption = true" >> "$config"
 	[ "$use_compression" = "1" ] && echo "transport.useCompression = true" >> "$config"
@@ -320,37 +373,24 @@ handle_https() {
 	# Time-based proxy management (xfrpc unique)
 	toml_kv_int "startTime" "$start_time" "$config"
 	toml_kv_int "endTime" "$end_time" "$config"
-
-	# HTTP headers (sub-tables must be at end of [[proxies]] block)
-	if [ -n "$request_headers" ]; then
-		echo "[proxies.requestHeaders.set]" >> "$config"
-		echo "$request_headers" | tr ',' '\n' | while IFS='=' read -r key val; do
-			[ -n "$key" ] && toml_kv "$key" "$val" "$config"
-		done
-	fi
-	if [ -n "$response_headers" ]; then
-		echo "[proxies.responseHeaders.set]" >> "$config"
-		echo "$response_headers" | tr ',' '\n' | while IFS='=' read -r key val; do
-			[ -n "$key" ] && toml_kv "$key" "$val" "$config"
-		done
-	fi
 }
 
 handle_socks5() {
 	local section="$1"
 	local config="$2"
+	local enabled="" remote_port="" start_time="" end_time=""
 
-	uci_validate_section xfrpc socks5 $section \
+	uci_validate_section xfrpc socks5 "$section" \
 		'enabled:bool:1' \
 		'remote_port:uinteger' \
-		'start_time:string' \
-		'end_time:string'
+		'start_time:uinteger' \
+		'end_time:uinteger' || return 1
 
-	[ $enabled = 0 ] && return
+	[ "$enabled" = "0" ] && return
 
 	echo "[[proxies]]" >> "$config"
-	echo "name = \"$section\"" >> "$config"
-	echo "type = \"socks5\"" >> "$config"
+	toml_kv "name" "$section" "$config"
+	echo 'type = "socks5"' >> "$config"
 	toml_kv_int "remotePort" "$remote_port" "$config"
 	toml_kv_int "startTime" "$start_time" "$config"
 	toml_kv_int "endTime" "$end_time" "$config"
@@ -359,8 +399,11 @@ handle_socks5() {
 handle_tcpmux() {
 	local section="$1"
 	local config="$2"
+	local enabled="" local_ip="" local_port="" remote_port="" custom_domains=""
+	local multiplexer="" service_type="" use_encryption="" use_compression=""
+	local start_time="" end_time=""
 
-	uci_validate_section xfrpc tcpmux $section \
+	uci_validate_section xfrpc tcpmux "$section" \
 		'enabled:bool:1' \
 		'local_ip:host' \
 		'local_port:uinteger' \
@@ -370,10 +413,10 @@ handle_tcpmux() {
 		'service_type:string' \
 		'use_encryption:bool:0' \
 		'use_compression:bool:0' \
-		'start_time:string' \
-		'end_time:string'
+		'start_time:uinteger' \
+		'end_time:uinteger' || return 1
 
-	[ $enabled = 0 ] && return
+	[ "$enabled" = "0" ] && return
 
 	# Validate service_type if provided
 	if [ -n "$service_type" ]; then
@@ -398,8 +441,8 @@ handle_tcpmux() {
 	fi
 
 	echo "[[proxies]]" >> "$config"
-	echo "name = \"$section\"" >> "$config"
-	echo "type = \"tcpmux\"" >> "$config"
+	toml_kv "name" "$section" "$config"
+	echo 'type = "tcpmux"' >> "$config"
 	toml_kv "localIP" "$local_ip" "$config"
 	toml_kv_int "localPort" "$local_port" "$config"
 	toml_kv_int "remotePort" "$remote_port" "$config"
@@ -407,14 +450,7 @@ handle_tcpmux() {
 	toml_kv "multiplexer" "$multiplexer" "$config"
 	[ "$use_encryption" = "1" ] && echo "transport.useEncryption = true" >> "$config"
 	[ "$use_compression" = "1" ] && echo "transport.useCompression = true" >> "$config"
-	if [ -n "$custom_domains" ]; then
-		local arr=""
-		for d in $custom_domains; do
-			[ -n "$arr" ] && arr="$arr, "
-			arr="$arr\"$d\""
-		done
-		echo "customDomains = [$arr]" >> "$config"
-	fi
+	append_custom_domains "$custom_domains" "$config"
 	# Time-based proxy management (xfrpc unique)
 	toml_kv_int "startTime" "$start_time" "$config"
 	toml_kv_int "endTime" "$end_time" "$config"
@@ -423,8 +459,10 @@ handle_tcpmux() {
 handle_stcp() {
 	local section="$1"
 	local config="$2"
+	local enabled="" local_ip="" local_port="" remote_port="" secret_key=""
+	local allow_users="" use_encryption="" use_compression="" start_time="" end_time=""
 
-	uci_validate_section xfrpc stcp $section \
+	uci_validate_section xfrpc stcp "$section" \
 		'enabled:bool:1' \
 		'local_ip:host' \
 		'local_port:uinteger' \
@@ -433,14 +471,14 @@ handle_stcp() {
 		'allow_users:string' \
 		'use_encryption:bool:0' \
 		'use_compression:bool:0' \
-		'start_time:string' \
-		'end_time:string'
+		'start_time:uinteger' \
+		'end_time:uinteger' || return 1
 
-	[ $enabled = 0 ] && return
+	[ "$enabled" = "0" ] && return
 
 	echo "[[proxies]]" >> "$config"
-	echo "name = \"$section\"" >> "$config"
-	echo "type = \"stcp\"" >> "$config"
+	toml_kv "name" "$section" "$config"
+	echo 'type = "stcp"' >> "$config"
 	toml_kv "localIP" "$local_ip" "$config"
 	toml_kv_int "localPort" "$local_port" "$config"
 	toml_kv "secretKey" "$secret_key" "$config"
@@ -454,8 +492,10 @@ handle_stcp() {
 handle_xtcp() {
 	local section="$1"
 	local config="$2"
+	local enabled="" local_ip="" local_port="" remote_port="" secret_key=""
+	local allow_users="" use_encryption="" use_compression="" start_time="" end_time=""
 
-	uci_validate_section xfrpc xtcp $section \
+	uci_validate_section xfrpc xtcp "$section" \
 		'enabled:bool:1' \
 		'local_ip:host' \
 		'local_port:uinteger' \
@@ -464,14 +504,14 @@ handle_xtcp() {
 		'allow_users:string' \
 		'use_encryption:bool:0' \
 		'use_compression:bool:0' \
-		'start_time:string' \
-		'end_time:string'
+		'start_time:uinteger' \
+		'end_time:uinteger' || return 1
 
-	[ $enabled = 0 ] && return
+	[ "$enabled" = "0" ] && return
 
 	echo "[[proxies]]" >> "$config"
-	echo "name = \"$section\"" >> "$config"
-	echo "type = \"xtcp\"" >> "$config"
+	toml_kv "name" "$section" "$config"
+	echo 'type = "xtcp"' >> "$config"
 	toml_kv "localIP" "$local_ip" "$config"
 	toml_kv_int "localPort" "$local_port" "$config"
 	toml_kv "secretKey" "$secret_key" "$config"
@@ -485,8 +525,10 @@ handle_xtcp() {
 handle_sudp() {
 	local section="$1"
 	local config="$2"
+	local enabled="" local_ip="" local_port="" remote_port="" secret_key=""
+	local use_encryption="" use_compression="" start_time="" end_time=""
 
-	uci_validate_section xfrpc sudp $section \
+	uci_validate_section xfrpc sudp "$section" \
 		'enabled:bool:1' \
 		'local_ip:host' \
 		'local_port:uinteger' \
@@ -494,14 +536,14 @@ handle_sudp() {
 		'secret_key:string' \
 		'use_encryption:bool:0' \
 		'use_compression:bool:0' \
-		'start_time:string' \
-		'end_time:string'
+		'start_time:uinteger' \
+		'end_time:uinteger' || return 1
 
-	[ $enabled = 0 ] && return
+	[ "$enabled" = "0" ] && return
 
 	echo "[[proxies]]" >> "$config"
-	echo "name = \"$section\"" >> "$config"
-	echo "type = \"sudp\"" >> "$config"
+	toml_kv "name" "$section" "$config"
+	echo 'type = "sudp"' >> "$config"
 	toml_kv "localIP" "$local_ip" "$config"
 	toml_kv_int "localPort" "$local_port" "$config"
 	toml_kv "secretKey" "$secret_key" "$config"
@@ -514,8 +556,10 @@ handle_sudp() {
 handle_stcp_visitor() {
 	local section="$1"
 	local config="$2"
+	local enabled="" server_name="" bind_addr="" bind_port="" secret_key=""
+	local fallback_to="" use_encryption="" use_compression=""
 
-	uci_validate_section xfrpc stcp_visitor $section \
+	uci_validate_section xfrpc stcp_visitor "$section" \
 		'enabled:bool:1' \
 		'server_name:string' \
 		'bind_addr:string' \
@@ -523,13 +567,13 @@ handle_stcp_visitor() {
 		'secret_key:string' \
 		'fallback_to:string' \
 		'use_encryption:bool:0' \
-		'use_compression:bool:0'
+		'use_compression:bool:0' || return 1
 
-	[ $enabled = 0 ] && return
+	[ "$enabled" = "0" ] && return
 
 	echo "[[visitors]]" >> "$config"
-	echo "name = \"$section\"" >> "$config"
-	echo "type = \"stcp\"" >> "$config"
+	toml_kv "name" "$section" "$config"
+	echo 'type = "stcp"' >> "$config"
 	toml_kv "serverName" "$server_name" "$config"
 	toml_kv "bindAddr" "$bind_addr" "$config"
 	toml_kv_int "bindPort" "$bind_port" "$config"
@@ -542,8 +586,10 @@ handle_stcp_visitor() {
 handle_xtcp_visitor() {
 	local section="$1"
 	local config="$2"
+	local enabled="" server_name="" bind_addr="" bind_port="" secret_key=""
+	local fallback_to="" use_encryption="" use_compression=""
 
-	uci_validate_section xfrpc xtcp_visitor $section \
+	uci_validate_section xfrpc xtcp_visitor "$section" \
 		'enabled:bool:1' \
 		'server_name:string' \
 		'bind_addr:string' \
@@ -551,13 +597,13 @@ handle_xtcp_visitor() {
 		'secret_key:string' \
 		'fallback_to:string' \
 		'use_encryption:bool:0' \
-		'use_compression:bool:0'
+		'use_compression:bool:0' || return 1
 
-	[ $enabled = 0 ] && return
+	[ "$enabled" = "0" ] && return
 
 	echo "[[visitors]]" >> "$config"
-	echo "name = \"$section\"" >> "$config"
-	echo "type = \"xtcp\"" >> "$config"
+	toml_kv "name" "$section" "$config"
+	echo 'type = "xtcp"' >> "$config"
 	toml_kv "serverName" "$server_name" "$config"
 	toml_kv "bindAddr" "$bind_addr" "$config"
 	toml_kv_int "bindPort" "$bind_port" "$config"
@@ -570,12 +616,16 @@ handle_xtcp_visitor() {
 handle_plugin() {
 	local section="$1"
 	local config="$2"
+	local enabled="" local_ip="" local_port="" remote_port="" plugin_name=""
+	local plugin_user="" plugin_pwd="" plugin_unix_path="" plugin_local_addr=""
+	local plugin_local_path="" plugin_crt_path="" plugin_key_path=""
+	local plugin_host_header_rewrite="" plugin_strip_prefix=""
 
-	uci_validate_section xfrpc plugin $section \
+	uci_validate_section xfrpc plugin "$section" \
 		'enabled:bool:1' \
-		'remote_port:uinteger' \
 		'local_ip:host' \
 		'local_port:uinteger' \
+		'remote_port:uinteger' \
 		'plugin_name:string' \
 		'plugin_user:string' \
 		'plugin_pwd:string' \
@@ -585,13 +635,13 @@ handle_plugin() {
 		'plugin_crt_path:string' \
 		'plugin_key_path:string' \
 		'plugin_host_header_rewrite:string' \
-		'plugin_strip_prefix:string'
+		'plugin_strip_prefix:string' || return 1
 
 	[ "$enabled" = "0" ] && return
 
 	echo "[[proxies]]" >> "$config"
-	echo "name = \"$section\"" >> "$config"
-	echo "type = \"tcp\"" >> "$config"
+	toml_kv "name" "$section" "$config"
+	echo 'type = "tcp"' >> "$config"
 	toml_kv "localIP" "$local_ip" "$config"
 	toml_kv_int "localPort" "$local_port" "$config"
 	toml_kv_int "remotePort" "$remote_port" "$config"
@@ -615,22 +665,25 @@ service_triggers() {
 }
 
 start_service() {
-	local conf_file="/var/etc/$NAME.toml"
-	local old_umask
-	old_umask=$(umask)
-	umask 077
-	> "$conf_file"
-	umask "$old_umask"
-	config_load "$NAME"
+	local conf_dir="/var/etc"
+	local conf_file="$conf_dir/$NAME.toml"
+	local enabled=0 loglevel=0 old_umask
 
-	local enabled=$(uci get xfrpc.common.enabled 2>/dev/null)
-	local loglevel=$(uci get xfrpc.common.loglevel 2>/dev/null)
+	config_load "$NAME"
+	config_get_bool enabled common enabled 0
+	config_get loglevel common loglevel 0
 	[ -z "$loglevel" ] && loglevel=0
 
-	if [ "$enabled" = "0" ] || [ "$enabled" = "false" ]; then
+	if [ "$enabled" -eq 0 ]; then
 		echo "xfrpc service disabled"
 		return
 	fi
+
+	mkdir -p "$conf_dir"
+	old_umask=$(umask)
+	umask 077
+	: > "$conf_file"
+	chmod 0600 "$conf_file"
 
 	config_foreach handle_xfrpc xfrpc "$conf_file"
 	config_foreach handle_tcp tcp "$conf_file"
@@ -646,8 +699,10 @@ start_service() {
 	config_foreach handle_xtcp_visitor xtcp_visitor "$conf_file"
 	config_foreach handle_plugin plugin "$conf_file"
 
+	umask "$old_umask"
+
 	procd_open_instance
-	procd_set_param command "$PROG" -c "$conf_file" -s -f -d $loglevel
+	procd_set_param command "$PROG" -c "$conf_file" -s -f -d "$loglevel"
 	procd_set_param file "$conf_file"
 	procd_set_param respawn
 	procd_close_instance
