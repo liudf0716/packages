@@ -1,6 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=clawwrt
+# NOTE: Bump PKG_VERSION + PKG_HASH once upstream clawwrt release is tagged.
 PKG_VERSION:=0.08.57
 PKG_RELEASE:=1
 
@@ -32,7 +33,7 @@ define Package/clawwrt
   SUBMENU:=Remote Management
   TITLE:=ClawWRT - OpenWrt Remote Management Agent
   URL:=https://github.com/liudf0716/clawwrt
-  DEPENDS:=$(GO_ARCH_DEPENDS)
+  DEPENDS:=$(GO_ARCH_DEPENDS) +ca-bundle
 endef
 
 define Package/clawwrt/description
@@ -51,7 +52,7 @@ define Package/clawwrt/install
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/clawwrt.init $(1)/etc/init.d/clawwrt
 	$(INSTALL_DIR) $(1)/etc/config
-	$(CP) ./files/clawwrt.conf $(1)/etc/config/clawwrt
+	$(INSTALL_CONF) ./files/clawwrt.conf $(1)/etc/config/clawwrt
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/dhcp
 	$(INSTALL_BIN) ./files/clawwrt.dhcp.hotplug $(1)/etc/hotplug.d/dhcp/99-clawwrt
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/net
