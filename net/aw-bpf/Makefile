@@ -11,8 +11,8 @@ PKG_NAME:=aw-bpf
 PKG_RELEASE:=1
 
 PKG_SOURCE_PROTO:=git
-PKG_SOURCE_DATE:=2026-10-13
-PKG_SOURCE_VERSION:=8d15be0865a23c8d33ca0740acaa0aac60e04282
+PKG_SOURCE_DATE:=2026-11-21
+PKG_SOURCE_VERSION:=8e48104c50823fec87f846ee4f9f1a692c68fb13
 
 PKG_MAINTAINER:=Dengfeng Liu <liudf0716@gmail.com>
 PKG_LICENSE:=GPL-2.0-or-later
@@ -35,7 +35,7 @@ define Package/aw-bpf
   SECTION:=net
   CATEGORY:=Network
   TITLE:=ApFree eBPF programs and tools
-  DEPENDS:=+libbpf +libelf +libjson-c +libmnl +libnftnl +tc-full +bpftool-minimal +ip +kmod-xdpi +kmod-sched-bpf $(BPF_DEPENDS)
+  DEPENDS:=+libbpf +libelf +libjson-c +libmnl +libnftnl +tc-full +bpftool-minimal +ip +kmod-xdpi +kmod-sched-bpf $(BPF_DEPENDS) $(if $(wildcard $(CURDIR)/git-src),,@BROKEN)
   URL:=https://github.com/liudf0716/aw-bpf
 endef
 
@@ -50,6 +50,7 @@ define KernelPackage/xdpi
   SECTION:=kernel
   SUBMENU:=Network Support
   TITLE:=xdpi ebpf module
+  $(if $(wildcard $(CURDIR)/git-src),,DEPENDS:=@BROKEN)
   FILES:=$(PKG_BUILD_DIR)/xdpi_bpf.ko
   AUTOLOAD:=$(call AutoProbe,xdpi_bpf)
 endef

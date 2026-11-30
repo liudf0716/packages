@@ -444,6 +444,13 @@ cleanup_bpf_resources() {
 
 	local ctl=$(command -v aw-bpfctl 2>/dev/null || which aw-bpfctl 2>/dev/null || echo "/usr/bin/aw-bpfctl")
 	if [ -x "$ctl" ]; then
+		resolve_lan_ifaces
+		resolve_wan_ifaces
+		for ldev in $AW_BPF_LAN_IFACES; do
+			for wdev in $AW_BPF_WAN_IFACES; do
+				"$ctl" fastpath disable "$ldev" "$wdev" >/dev/null 2>&1 || true
+			done
+		done
 		"$ctl" fastpath disable >/dev/null 2>&1 || true
 		"$ctl" xdpi off >/dev/null 2>&1 || true
 	fi
@@ -582,7 +589,8 @@ reload_network() {
 	resolve_lan_ifaces
 	for iface in $AW_BPF_LAN_IFACES; do
 		if [ -e "/sys/class/net/$iface" ]; then
-			if ! tc filter show dev "$iface" ingress 2>/dev/null | grep -q "tc_ingress"; then
+			if ! tc filter show dev "$iface" ingress 2>/dev/null | grep -q "tc_ingress" || \
+			   ! tc filter show dev "$iface" egress 2>/dev/null | grep -q "tc_egress"; then
 				echo "Re-attaching aw-bpf TC to LAN interface $iface..." >&2
 				attach_tc_programs "$iface" || true
 			fi
@@ -592,7 +600,8 @@ reload_network() {
 	resolve_wan_ifaces
 	for iface in $AW_BPF_WAN_IFACES; do
 		if [ -e "/sys/class/net/$iface" ]; then
-			if ! tc filter show dev "$iface" ingress 2>/dev/null | grep -q "tc_ingress"; then
+			if ! tc filter show dev "$iface" ingress 2>/dev/null | grep -q "tc_ingress" || \
+			   ! tc filter show dev "$iface" egress 2>/dev/null | grep -q "tc_egress"; then
 				echo "Re-attaching aw-bpf TC to WAN interface $iface..." >&2
 				attach_tc_programs "$iface" || true
 			fi
@@ -635,5 +644,6 @@ service_triggers() {
 	procd_add_reload_trigger "aw-bpf"
 	procd_add_reload_trigger "network"
 	procd_add_reload_trigger "firewall"
-	procd_add_interface_trigger "lan" "wan"
+	procd_add_reload_interface_trigger "lan"
+	procd_add_reload_interface_trigger "wan"
 }

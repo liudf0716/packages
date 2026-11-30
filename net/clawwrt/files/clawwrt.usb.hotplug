@@ -18,15 +18,13 @@ esac
 
 # Filter to mass-storage class events to approximate USB disk plug/unplug.
 # Typical INTERFACE values for storage start with "8/".
-if [ -n "$INTERFACE" ]; then
-  case "$INTERFACE" in
-    8/*)
-      ;;
-    *)
-      exit 0
-      ;;
-  esac
-fi
+case "$INTERFACE" in
+  8/*)
+    ;;
+  *)
+    exit 0
+    ;;
+esac
 
 . /usr/share/libubox/jshn.sh
 

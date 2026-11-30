@@ -31,7 +31,7 @@ define Package/xdns-bpf
   CATEGORY:=Network
   SUBMENU:=Routing and Redirection
   TITLE:=eBPF DNS Interception and Transparent Traffic Redirection
-  DEPENDS:=+libbpf +tc-full $(BPF_DEPENDS)
+  DEPENDS:=+libbpf +tc-full +kmod-sched-bpf $(BPF_DEPENDS)
   URL:=https://github.com/liudf0716/xdns-bpf
 endef
 
@@ -45,6 +45,8 @@ define Package/xdns-bpf/conffiles
 /etc/xdns/proxy_domains.txt
 /etc/xdns/static_ips.txt
 endef
+
+CMAKE_OPTIONS += -DCLANG_PATH=FALSE
 
 define Build/Compile
 	$(call Build/Compile/Default)

@@ -35,7 +35,6 @@ start_service() {
     [ -n "$server_port" ] && procd_append_param command -p "$server_port"
     [ -n "$ws_path" ] && procd_append_param command -path "$ws_path"
     [ "$use_ssl" -eq 1 ] && procd_append_param command -ssl
-    [ -n "$token" ] && procd_append_param command -t "$token"
     [ -n "$device_id" ] && procd_append_param command -id "$device_id"
     [ -n "$heartbeat_interval" ] && procd_append_param command -hb "$heartbeat_interval"
     [ -n "$log_level" ] && procd_append_param command -l "$log_level"

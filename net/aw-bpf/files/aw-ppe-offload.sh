@@ -167,14 +167,23 @@ sync_existing_policy_ips() {
 			config_load "aw-bpf" 2>/dev/null || true
 			apply_rule() {
 				local section="$1"
-				local type target downrate uprate
+				local type target downrate uprate weekdays timestart timestop notime
 				config_get type "$section" type "ipv4"
 				config_get target "$section" target ""
 				config_get downrate "$section" downrate "0"
 				config_get uprate "$section" uprate "0"
+				config_get weekdays "$section" weekdays ""
+				config_get timestart "$section" timestart ""
+				config_get timestop "$section" timestop ""
+				config_get_bool notime "$section" notime 0
 				[ -z "$target" ] && return 0
 				[ "$downrate" = "0" ] && [ "$uprate" = "0" ] && return 0
-				"$ctl" "$type" update "$target" downrate "$downrate" uprate "$uprate" >/dev/null 2>&1 || true
+				set -- "$type" update "$target" downrate "$downrate" uprate "$uprate"
+				[ -n "$weekdays" ] && set -- "$@" weekdays "$weekdays"
+				[ -n "$timestart" ] && set -- "$@" timestart "$timestart"
+				[ -n "$timestop" ] && set -- "$@" timestop "$timestop"
+				[ "$notime" = "1" ] && set -- "$@" notime
+				"$ctl" "$@" >/dev/null 2>&1 || true
 			}
 			config_foreach apply_rule "host"
 		fi
@@ -187,7 +196,13 @@ sync_existing_policy_ips() {
 			active_sids=$(bpftool -j map dump pinned "$qos_map" 2>/dev/null | jsonfilter -e '@[*].formatted.key' 2>/dev/null)
 		fi
 		if [ -z "$active_sids" ]; then
-			active_sids=$(bpftool map dump pinned "$qos_map" 2>/dev/null | grep 'key:' | awk '{printf "%d\n", "0x"$5$4$3$2}')
+			local is_le=1
+			[ "$(printf '\001\000' | od -An -tu2 | tr -d ' ')" = "1" ] || is_le=0
+			if [ "$is_le" = "1" ]; then
+				active_sids=$(bpftool map dump pinned "$qos_map" 2>/dev/null | grep 'key:' | awk '{printf "%d\n", "0x"$5$4$3$2}')
+			else
+				active_sids=$(bpftool map dump pinned "$qos_map" 2>/dev/null | grep 'key:' | awk '{printf "%d\n", "0x"$2$3$4$5}')
+			fi
 		fi
 
 		if [ -n "$active_sids" ]; then

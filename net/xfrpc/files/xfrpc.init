@@ -12,9 +12,13 @@ NAME=xfrpc
 PROG=/usr/bin/$NAME
 
 
-# Helper: append a TOML key=value string pair to the config file.
+# Helper: append a TOML key=value string pair to the config file (escaping \ and ").
 toml_kv() {
-	[ -n "$2" ] && echo "$1 = \"$2\"" >> "$3"
+	[ -n "$2" ] && {
+		local escaped
+		escaped=$(printf '%s' "$2" | sed 's/\\/\\\\/g; s/"/\\"/g')
+		echo "$1 = \"$escaped\"" >> "$3"
+	}
 }
 
 # Helper: append a TOML integer key=value pair.
@@ -75,12 +79,16 @@ handle_xfrpc() {
 		[ "$oidc_insecure_skip_verify" = "1" ] && echo "auth.oidc.insecureSkipVerify = true" >> "$config"
 	elif [ -n "$token" ]; then
 		echo "auth.method = \"token\"" >> "$config"
-		echo "auth.token = \"$token\"" >> "$config"
+		toml_kv "auth.token" "$token" "$config"
 	fi
 
 	# Transport
 	toml_kv "transport.protocol" "$protocol" "$config"
-	[ -n "$tcp_mux" ] && [ "$tcp_mux" != "0" ] && echo "transport.tcpMux = true" >> "$config"
+	if [ "$tcp_mux" = "0" ]; then
+		echo "transport.tcpMux = false" >> "$config"
+	elif [ -n "$tcp_mux" ]; then
+		echo "transport.tcpMux = true" >> "$config"
+	fi
 	toml_kv_int "transport.heartbeatInterval" "$heartbeat_interval" "$config"
 	toml_kv_int "transport.heartbeatTimeout" "$heartbeat_timeout" "$config"
 
@@ -211,15 +219,16 @@ handle_http() {
 		'locations:string' \
 		'host_header_rewrite:string' \
 		'http_user:string' \
+		'http_pwd:string' \
 		'http_password:string' \
 		'request_headers:string' \
 		'response_headers:string' \
 		'use_encryption:bool:0' \
 		'use_compression:bool:0' \
-		'start_time:string' \
-		'end_time:string'
+		'start_time:uinteger' \
+		'end_time:uinteger'
 
-	[ $enabled = 0 ] && return
+	[ "$enabled" = "0" ] && return
 
 	echo "[[proxies]]" >> "$config"
 	echo "name = \"$section\"" >> "$config"
@@ -238,21 +247,7 @@ handle_http() {
 	toml_kv "locations" "$locations" "$config"
 	toml_kv "hostHeaderRewrite" "$host_header_rewrite" "$config"
 	toml_kv "httpUser" "$http_user" "$config"
-	toml_kv "httpPassword" "$http_password" "$config"
-
-	# HTTP headers: UCI format "key1=val1,key2=val2" → TOML requestHeaders.set.key = "val"
-	if [ -n "$request_headers" ]; then
-		echo "[proxies.requestHeaders.set]" >> "$config"
-		echo "$request_headers" | tr ',' '\n' | while IFS='=' read -r key val; do
-			[ -n "$key" ] && echo "$key = \"$val\"" >> "$config"
-		done
-	fi
-	if [ -n "$response_headers" ]; then
-		echo "[proxies.responseHeaders.set]" >> "$config"
-		echo "$response_headers" | tr ',' '\n' | while IFS='=' read -r key val; do
-			[ -n "$key" ] && echo "$key = \"$val\"" >> "$config"
-		done
-	fi
+	toml_kv "httpPassword" "${http_pwd:-$http_password}" "$config"
 
 	[ "$use_encryption" = "1" ] && echo "transport.useEncryption = true" >> "$config"
 	[ "$use_compression" = "1" ] && echo "transport.useCompression = true" >> "$config"
@@ -260,6 +255,20 @@ handle_http() {
 	# Time-based proxy management (xfrpc unique)
 	toml_kv_int "startTime" "$start_time" "$config"
 	toml_kv_int "endTime" "$end_time" "$config"
+
+	# HTTP headers (sub-tables must be at end of [[proxies]] block)
+	if [ -n "$request_headers" ]; then
+		echo "[proxies.requestHeaders.set]" >> "$config"
+		echo "$request_headers" | tr ',' '\n' | while IFS='=' read -r key val; do
+			[ -n "$key" ] && toml_kv "$key" "$val" "$config"
+		done
+	fi
+	if [ -n "$response_headers" ]; then
+		echo "[proxies.responseHeaders.set]" >> "$config"
+		echo "$response_headers" | tr ',' '\n' | while IFS='=' read -r key val; do
+			[ -n "$key" ] && toml_kv "$key" "$val" "$config"
+		done
+	fi
 }
 
 handle_https() {
@@ -275,15 +284,16 @@ handle_https() {
 		'locations:string' \
 		'host_header_rewrite:string' \
 		'http_user:string' \
+		'http_pwd:string' \
 		'http_password:string' \
 		'request_headers:string' \
 		'response_headers:string' \
 		'use_encryption:bool:0' \
 		'use_compression:bool:0' \
-		'start_time:string' \
-		'end_time:string'
+		'start_time:uinteger' \
+		'end_time:uinteger'
 	
-	[ $enabled = 0 ] && return
+	[ "$enabled" = "0" ] && return
 
 	echo "[[proxies]]" >> "$config"
 	echo "name = \"$section\"" >> "$config"
@@ -302,21 +312,7 @@ handle_https() {
 	toml_kv "locations" "$locations" "$config"
 	toml_kv "hostHeaderRewrite" "$host_header_rewrite" "$config"
 	toml_kv "httpUser" "$http_user" "$config"
-	toml_kv "httpPassword" "$http_password" "$config"
-
-	# HTTP headers
-	if [ -n "$request_headers" ]; then
-		echo "[proxies.requestHeaders.set]" >> "$config"
-		echo "$request_headers" | tr ',' '\n' | while IFS='=' read -r key val; do
-			[ -n "$key" ] && echo "$key = \"$val\"" >> "$config"
-		done
-	fi
-	if [ -n "$response_headers" ]; then
-		echo "[proxies.responseHeaders.set]" >> "$config"
-		echo "$response_headers" | tr ',' '\n' | while IFS='=' read -r key val; do
-			[ -n "$key" ] && echo "$key = \"$val\"" >> "$config"
-		done
-	fi
+	toml_kv "httpPassword" "${http_pwd:-$http_password}" "$config"
 
 	[ "$use_encryption" = "1" ] && echo "transport.useEncryption = true" >> "$config"
 	[ "$use_compression" = "1" ] && echo "transport.useCompression = true" >> "$config"
@@ -324,6 +320,20 @@ handle_https() {
 	# Time-based proxy management (xfrpc unique)
 	toml_kv_int "startTime" "$start_time" "$config"
 	toml_kv_int "endTime" "$end_time" "$config"
+
+	# HTTP headers (sub-tables must be at end of [[proxies]] block)
+	if [ -n "$request_headers" ]; then
+		echo "[proxies.requestHeaders.set]" >> "$config"
+		echo "$request_headers" | tr ',' '\n' | while IFS='=' read -r key val; do
+			[ -n "$key" ] && toml_kv "$key" "$val" "$config"
+		done
+	fi
+	if [ -n "$response_headers" ]; then
+		echo "[proxies.responseHeaders.set]" >> "$config"
+		echo "$response_headers" | tr ',' '\n' | while IFS='=' read -r key val; do
+			[ -n "$key" ] && toml_kv "$key" "$val" "$config"
+		done
+	fi
 }
 
 handle_socks5() {
@@ -564,22 +574,38 @@ handle_plugin() {
 	uci_validate_section xfrpc plugin $section \
 		'enabled:bool:1' \
 		'remote_port:uinteger' \
+		'local_ip:host' \
+		'local_port:uinteger' \
 		'plugin_name:string' \
 		'plugin_user:string' \
 		'plugin_pwd:string' \
-		'plugin_unix_path:string'
+		'plugin_unix_path:string' \
+		'plugin_local_addr:string' \
+		'plugin_local_path:string' \
+		'plugin_crt_path:string' \
+		'plugin_key_path:string' \
+		'plugin_host_header_rewrite:string' \
+		'plugin_strip_prefix:string'
 
-	[ $enabled = 0 ] && return
+	[ "$enabled" = "0" ] && return
 
 	echo "[[proxies]]" >> "$config"
 	echo "name = \"$section\"" >> "$config"
 	echo "type = \"tcp\"" >> "$config"
+	toml_kv "localIP" "$local_ip" "$config"
+	toml_kv_int "localPort" "$local_port" "$config"
 	toml_kv_int "remotePort" "$remote_port" "$config"
 	[ -n "$plugin_name" ] && {
-		echo "plugin.type = \"$plugin_name\"" >> "$config"
+		toml_kv "plugin.type" "$plugin_name" "$config"
 		toml_kv "plugin.httpUser" "$plugin_user" "$config"
 		toml_kv "plugin.httpPassword" "$plugin_pwd" "$config"
 		toml_kv "plugin.unixPath" "$plugin_unix_path" "$config"
+		toml_kv "plugin.localAddr" "$plugin_local_addr" "$config"
+		toml_kv "plugin.localPath" "$plugin_local_path" "$config"
+		toml_kv "plugin.crtPath" "$plugin_crt_path" "$config"
+		toml_kv "plugin.keyPath" "$plugin_key_path" "$config"
+		toml_kv "plugin.hostHeaderRewrite" "$plugin_host_header_rewrite" "$config"
+		toml_kv "plugin.stripPrefix" "$plugin_strip_prefix" "$config"
 	}
 }
 
@@ -590,8 +616,11 @@ service_triggers() {
 
 start_service() {
 	local conf_file="/var/etc/$NAME.toml"
-
+	local old_umask
+	old_umask=$(umask)
+	umask 077
 	> "$conf_file"
+	umask "$old_umask"
 	config_load "$NAME"
 
 	local enabled=$(uci get xfrpc.common.enabled 2>/dev/null)
