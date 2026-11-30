@@ -23,12 +23,16 @@ PKG_LICENSE_FILES:=COPYING
 include $(INCLUDE_DIR)/package.mk
 include $(INCLUDE_DIR)/cmake.mk
 
+CMAKE_OPTIONS += \
+	-DAW_AUTO_INSTALL_DEPS=OFF \
+	-DBUILD_TESTING=OFF
+
 define Package/apfree-wifidog
   SUBMENU:=Captive Portals
   SECTION:=net
   CATEGORY:=Network
 	DEPENDS:=+zlib +libjson-c +libevent2 +libevent2-openssl +libevent2-pthreads +libuci \
-						+openssl-util +libnetfilter-queue +conntrack +libmosquitto \
+						+openssl-util +ca-bundle +libnetfilter-queue +conntrack +libmosquitto \
 						+libnftnl +libmnl +libbpf
   TITLE:=Apfree's wireless captive portal solution
   URL:=https://github.com/liudf0716/apfree_wifidog
@@ -59,7 +63,7 @@ define Package/apfree-wifidog/install
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/wifidogx.init $(1)/etc/init.d/wifidogx
 	$(INSTALL_DIR) $(1)/etc/config
-	$(CP) ./files/wifidogx.conf $(1)/etc/config/wifidogx
+	$(INSTALL_CONF) ./files/wifidogx.conf $(1)/etc/config/wifidogx
 	$(INSTALL_DIR) $(1)/etc/wifidogx
 	$(INSTALL_DIR) $(1)/www/cgi-bin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/wifi-config $(1)/www/cgi-bin/
