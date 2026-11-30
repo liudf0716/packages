@@ -11,7 +11,9 @@ service_triggers() {
 }
 
 start_service() {
-    local enabled server_addr server_port ws_path use_ssl token device_id heartbeat_interval log_level
+    local enabled server_addr server_port ws_path use_ssl device_id heartbeat_interval log_level
+
+    [ -f /etc/config/clawwrt ] && chmod 0600 /etc/config/clawwrt
 
     config_load "$NAME"
     config_get_bool enabled "main" enabled 0
@@ -24,7 +26,6 @@ start_service() {
     config_get server_port "main" server_port
     config_get ws_path "main" ws_path
     config_get_bool use_ssl "main" use_ssl 0
-    config_get token "main" token
     config_get device_id "main" device_id
     config_get heartbeat_interval "main" heartbeat_interval
     config_get log_level "main" log_level
@@ -39,6 +40,7 @@ start_service() {
     [ -n "$heartbeat_interval" ] && procd_append_param command -hb "$heartbeat_interval"
     [ -n "$log_level" ] && procd_append_param command -l "$log_level"
 
+    procd_set_param file /etc/config/clawwrt
     procd_set_param respawn
     procd_set_param stderr 1
     procd_set_param stdout 1
