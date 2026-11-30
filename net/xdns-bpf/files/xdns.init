@@ -22,26 +22,47 @@ load_config() {
 	config_get static_ips_file global static_ips_file "/etc/xdns/static_ips.txt"
 }
 
-stop_service() {
-	load_config
-	local dev="$ifname"
-	if [ -f "$IFNAME_STATE" ]; then
-		local prev_dev
-		prev_dev=$(cat "$IFNAME_STATE" 2>/dev/null)
-		[ -n "$prev_dev" ] && dev="$prev_dev"
-		rm -f "$IFNAME_STATE"
-	fi
+detach_filters() {
+	local dev="$1"
+
+	[ -n "$dev" ] || return 0
 	tc filter del dev "$dev" ingress pref 5 handle 5 2>/dev/null || true
 	tc filter del dev "$dev" egress pref 10 handle 10 2>/dev/null || true
-	echo "xdns-bpf stopped on $dev"
 }
 
-service_triggers() {
-	procd_add_reload_trigger "xdns"
-	procd_add_reload_interface_trigger "lan"
+cleanup_xdns_pins() {
+	rm -f /sys/fs/bpf/tc/globals/xdns_* \
+		/sys/fs/bpf/xdp/globals/xdns_* \
+		/sys/fs/bpf/xdns_* 2>/dev/null || true
+}
+
+attach_tc_filters() {
+	local dev="$1"
+
+	tc filter replace dev "$dev" ingress pref 5 handle 5 bpf da obj "$BPF_OBJ" sec tc/ingress && \
+	tc filter replace dev "$dev" egress pref 10 handle 10 bpf da obj "$BPF_OBJ" sec tc/egress
+}
+
+stop_service() {
+	local prev_ifname=""
+
+	load_config
+	[ -f "$IFNAME_STATE" ] && read -r prev_ifname < "$IFNAME_STATE"
+
+	if [ -n "$prev_ifname" ]; then
+		detach_filters "$prev_ifname"
+		echo "xdns-bpf stopped on $prev_ifname"
+	fi
+	if [ -n "$ifname" ] && [ "$ifname" != "$prev_ifname" ]; then
+		detach_filters "$ifname"
+		[ -z "$prev_ifname" ] && echo "xdns-bpf stopped on $ifname"
+	fi
+	rm -f "$IFNAME_STATE"
 }
 
 start_service() {
+	local prev_ifname=""
+
 	load_config
 	if [ "$enabled" -ne 1 ]; then
 		stop_service
@@ -53,39 +74,75 @@ start_service() {
 		return 1
 	}
 
+	[ -x "$CTL" ] || {
+		echo "xdns-ctl not found at $CTL" >&2
+		return 1
+	}
+
 	[ -e "/sys/class/net/$ifname" ] || {
 		echo "Interface $ifname does not exist" >&2
 		return 1
 	}
 
-	tc qdisc add dev "$ifname" clsact 2>/dev/null || true
-
-	if ! tc filter replace dev "$ifname" ingress pref 5 handle 5 bpf da obj "$BPF_OBJ" sec tc/ingress || \
-	   ! tc filter replace dev "$ifname" egress pref 10 handle 10 bpf da obj "$BPF_OBJ" sec tc/egress; then
-		rm -f /sys/fs/bpf/tc/globals/xdns_*
-		tc filter replace dev "$ifname" ingress pref 5 handle 5 bpf da obj "$BPF_OBJ" sec tc/ingress || return 1
-		tc filter replace dev "$ifname" egress pref 10 handle 10 bpf da obj "$BPF_OBJ" sec tc/egress || return 1
+	if [ -f "$IFNAME_STATE" ]; then
+		read -r prev_ifname < "$IFNAME_STATE"
+		if [ -n "$prev_ifname" ] && [ "$prev_ifname" != "$ifname" ]; then
+			detach_filters "$prev_ifname"
+		fi
+		rm -f "$IFNAME_STATE"
 	fi
 
-	echo "$ifname" > "$IFNAME_STATE"
+	tc qdisc add dev "$ifname" clsact 2>/dev/null || true
+
+	if ! attach_tc_filters "$ifname"; then
+		echo "tc filter replace failed on $ifname; clearing stale BPF pins and retrying" >&2
+		detach_filters "$ifname"
+		cleanup_xdns_pins
+		if ! attach_tc_filters "$ifname"; then
+			echo "Failed to attach xdns-bpf filters on $ifname" >&2
+			detach_filters "$ifname"
+			return 1
+		fi
+	fi
+
+	mkdir -p /var/run
+	printf '%s\n' "$ifname" > "$IFNAME_STATE"
 
 	tc filter del dev "$ifname" ingress pref 1 2>/dev/null || true
 	tc filter del dev "$ifname" egress pref 1 2>/dev/null || true
 	tc filter del dev "$ifname" ingress pref 20 2>/dev/null || true
 
 	if [ -n "$xkcp_udp" ]; then
-		$CTL set-config "$xkcp_dns" "$xkcp_tcp" 1 "$xkcp_udp"
+		if ! "$CTL" set-config "$xkcp_dns" "$xkcp_tcp" 1 "$xkcp_udp"; then
+			detach_filters "$ifname"
+			rm -f "$IFNAME_STATE"
+			return 1
+		fi
 	else
-		$CTL set-config "$xkcp_dns" "$xkcp_tcp" 1
+		if ! "$CTL" set-config "$xkcp_dns" "$xkcp_tcp" 1; then
+			detach_filters "$ifname"
+			rm -f "$IFNAME_STATE"
+			return 1
+		fi
 	fi
 
 	if [ -f "$proxy_domains_file" ]; then
-		$CTL reload-domains "$proxy_domains_file"
+		"$CTL" reload-domains "$proxy_domains_file"
 	fi
 
 	if [ -f "$static_ips_file" ]; then
-		$CTL load-ips "$static_ips_file"
+		"$CTL" load-ips "$static_ips_file"
 	fi
 
 	echo "xdns-bpf started on $ifname (pipeline ingress pref 5, egress pref 10)"
+}
+
+reload_service() {
+	stop
+	start
+}
+
+service_triggers() {
+	procd_add_reload_trigger "xdns"
+	procd_add_reload_interface_trigger "lan"
 }
