@@ -255,7 +255,7 @@ validate_client_options() {
 		'local_interface:string:br-lan' \
 		'local_port:port:9088' \
 		'proto:or("tcp", "udp", "both")' \
-		'proxy_type:or("forward", "redir", "socks5", "transparent")' \
+		'proxy_type:or("forward", "redir", "socks5")' \
 		'target_addr:host' \
 		'target_port:port' \
 		'remote_addr:host' \
