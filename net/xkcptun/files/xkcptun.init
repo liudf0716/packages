@@ -12,40 +12,67 @@ START=99
 confdir=/var/etc/xkcptun
 bindir=/usr/bin
 
+toml_escape() {
+	TOML_RAW="$1" awk 'BEGIN {
+		s = ENVIRON["TOML_RAW"]
+		out = ""
+		for (i = 1; i <= length(s); i++) {
+			ch = substr(s, i, 1)
+			if (ch == "\\") out = out "\\\\"
+			else if (ch == "\"") out = out "\\\""
+			else if (ch == "\r") out = out "\\r"
+			else if (ch == "\n") out = out "\\n"
+			else if (ch == "\t") out = out "\\t"
+			else out = out ch
+		}
+		printf "%s", out
+	}'
+}
+
+toml_kv_str() {
+	[ -n "$2" ] && printf '%s = "%s"\n' "$1" "$(toml_escape "$2")" >> "$3"
+}
+
+toml_kv_int() {
+	case "$2" in
+		''|*[!0-9]*) return 0 ;;
+	esac
+	printf '%s = %s\n' "$1" "$2" >> "$3"
+}
+
 append_toml_global() {
 	local cfg="$1"
 	local cfgtype="$2"
 	local outfile="$3"
 
 	eval "$(validate_global_options "$cfg" validate_mklocal)"
-	validate_global_options "$cfg" || return 0
+	validate_global_options "$cfg" || return 1
 
-	[ -z "$remote_addr" ] || echo "remote_addr = \"$remote_addr\"" >> "$outfile"
-	[ -z "$remote_port" ] || echo "remote_port = $remote_port" >> "$outfile"
-	if [ -n "$key" ]; then
-		local escaped_key
-		escaped_key=$(printf '%s' "$key" | sed 's/\\/\\\\/g; s/"/\\"/g')
-		echo "key = \"$escaped_key\"" >> "$outfile"
-	fi
-	[ -z "$local_interface" ] || echo "local_interface = \"$local_interface\"" >> "$outfile"
-	[ -z "$local_port" ] || echo "local_port = $local_port" >> "$outfile"
-	[ -z "$mode" ] || echo "mode = \"$mode\"" >> "$outfile"
-	[ -z "$mtu" ] || echo "mtu = $mtu" >> "$outfile"
-	[ -z "$sndwnd" ] || echo "sndwnd = $sndwnd" >> "$outfile"
-	[ -z "$rcvwnd" ] || echo "rcvwnd = $rcvwnd" >> "$outfile"
-	[ -z "$datashard" ] || echo "data_shard = $datashard" >> "$outfile"
-	[ -z "$parityshard" ] || echo "parity_shard = $parityshard" >> "$outfile"
-	[ -z "$dscp" ] || echo "dscp = $dscp" >> "$outfile"
-	[ -z "$nodelay" ] || echo "nodelay = $nodelay" >> "$outfile"
-	[ -z "$interval" ] || echo "interval = $interval" >> "$outfile"
-	[ -z "$resend" ] || echo "resend = $resend" >> "$outfile"
-	[ -z "$nc" ] || echo "nc = $nc" >> "$outfile"
-	[ -z "$lossctrl" ] || echo "loss_ctrl = $lossctrl" >> "$outfile"
-	[ -z "$pacing" ] || echo "pacing = $pacing" >> "$outfile"
-	[ -z "$fec" ] || echo "fec = $fec" >> "$outfile"
-	[ -z "$sockbuf" ] || echo "sock_buf = $sockbuf" >> "$outfile"
-	[ -z "$keepalive" ] || echo "keepalive = $keepalive" >> "$outfile"
-	[ -z "$conntimeout" ] || echo "conn_timeout = $conntimeout" >> "$outfile"
+	toml_kv_str "remote_addr" "$remote_addr" "$outfile"
+	toml_kv_int "remote_port" "$remote_port" "$outfile"
+	toml_kv_str "key" "$key" "$outfile"
+	toml_kv_str "local_interface" "$local_interface" "$outfile"
+	toml_kv_int "local_port" "$local_port" "$outfile"
+	toml_kv_str "mode" "$mode" "$outfile"
+	toml_kv_int "mtu" "$mtu" "$outfile"
+	toml_kv_int "sndwnd" "$sndwnd" "$outfile"
+	toml_kv_int "rcvwnd" "$rcvwnd" "$outfile"
+	toml_kv_int "data_shard" "$datashard" "$outfile"
+	toml_kv_int "parity_shard" "$parityshard" "$outfile"
+	toml_kv_int "dscp" "$dscp" "$outfile"
+	toml_kv_int "nodelay" "$nodelay" "$outfile"
+	toml_kv_int "interval" "$interval" "$outfile"
+	toml_kv_int "resend" "$resend" "$outfile"
+	toml_kv_int "nc" "$nc" "$outfile"
+	toml_kv_int "loss_ctrl" "$lossctrl" "$outfile"
+	toml_kv_int "pacing" "$pacing" "$outfile"
+	toml_kv_int "fec" "$fec" "$outfile"
+	toml_kv_int "sock_buf" "$sockbuf" "$outfile"
+	toml_kv_int "keepalive" "$keepalive" "$outfile"
+	toml_kv_int "conn_timeout" "$conntimeout" "$outfile"
+	toml_kv_str "egress_proxy" "$egress_proxy" "$outfile"
+	toml_kv_int "egress_fallback_direct" "$egress_fallback_direct" "$outfile"
+	toml_kv_int "allow_legacy_unauth" "$allow_legacy_unauth" "$outfile"
 
 	return 0
 }
@@ -60,61 +87,72 @@ append_toml_tunnel() {
 	[ "${enabled:-1}" -eq 1 ] || return 1
 	[ -n "$local_port" ] || return 1
 
-	if [ -z "$proxy_type" ]; then
-		if [ -n "$target_port" ]; then
+	if [ "$cfgtype" = "client" ] && [ -z "$proxy_type" ]; then
+		if [ "${target_port:-0}" -gt 0 ] 2>/dev/null; then
+			proxy_type="forward"
+		elif [ "$proto" = "udp" ] && [ -n "$target_addr" ]; then
 			proxy_type="forward"
 		else
 			proxy_type="redir"
 		fi
 	fi
 
-	cat << EOF >> "$outfile"
+	local def_iface="br-lan"
+	[ "$cfgtype" = "server" ] && def_iface="eth0"
 
-[[tunnel]]
-name = "${name:-$cfg}"
-local_interface = "${local_interface:-br-lan}"
-local_port = $local_port
-EOF
-	[ -z "$proto" ] || echo "proto = \"$proto\"" >> "$outfile"
-	[ -z "$proxy_type" ] || echo "proxy_type = \"$proxy_type\"" >> "$outfile"
-	[ -z "$target_port" ] || echo "target_port = $target_port" >> "$outfile"
-	[ -z "$target_addr" ] || echo "target_addr = \"$target_addr\"" >> "$outfile"
-	[ -z "$remote_addr" ] || echo "remote_addr = \"$remote_addr\"" >> "$outfile"
-	[ -z "$remote_port" ] || echo "remote_port = $remote_port" >> "$outfile"
-	if [ -n "$key" ]; then
-		local escaped_key
-		escaped_key=$(printf '%s' "$key" | sed 's/\\/\\\\/g; s/"/\\"/g')
-		echo "key = \"$escaped_key\"" >> "$outfile"
-	fi
-	[ -z "$mode" ] || echo "mode = \"$mode\"" >> "$outfile"
-	[ -z "$mtu" ] || echo "mtu = $mtu" >> "$outfile"
-	[ -z "$sndwnd" ] || echo "sndwnd = $sndwnd" >> "$outfile"
-	[ -z "$rcvwnd" ] || echo "rcvwnd = $rcvwnd" >> "$outfile"
-	[ -z "$datashard" ] || echo "data_shard = $datashard" >> "$outfile"
-	[ -z "$parityshard" ] || echo "parity_shard = $parityshard" >> "$outfile"
-	[ -z "$dscp" ] || echo "dscp = $dscp" >> "$outfile"
-	[ -z "$nodelay" ] || echo "nodelay = $nodelay" >> "$outfile"
-	[ -z "$interval" ] || echo "interval = $interval" >> "$outfile"
-	[ -z "$resend" ] || echo "resend = $resend" >> "$outfile"
-	[ -z "$nc" ] || echo "nc = $nc" >> "$outfile"
-	[ -z "$lossctrl" ] || echo "loss_ctrl = $lossctrl" >> "$outfile"
-	[ -z "$pacing" ] || echo "pacing = $pacing" >> "$outfile"
-	[ -z "$fec" ] || echo "fec = $fec" >> "$outfile"
-	[ -z "$sockbuf" ] || echo "sock_buf = $sockbuf" >> "$outfile"
-	[ -z "$keepalive" ] || echo "keepalive = $keepalive" >> "$outfile"
-	[ -z "$conntimeout" ] || echo "conn_timeout = $conntimeout" >> "$outfile"
+	printf '\n[[tunnel]]\n' >> "$outfile"
+	toml_kv_str "name" "${name:-$cfg}" "$outfile"
+	toml_kv_str "local_interface" "${local_interface:-$def_iface}" "$outfile"
+	toml_kv_int "local_port" "$local_port" "$outfile"
+	toml_kv_str "proto" "$proto" "$outfile"
+	toml_kv_str "proxy_type" "$proxy_type" "$outfile"
+	toml_kv_int "target_port" "$target_port" "$outfile"
+	toml_kv_str "target_addr" "$target_addr" "$outfile"
+	toml_kv_str "remote_addr" "$remote_addr" "$outfile"
+	toml_kv_int "remote_port" "$remote_port" "$outfile"
+	toml_kv_str "key" "$key" "$outfile"
+	toml_kv_str "mode" "$mode" "$outfile"
+	toml_kv_int "mtu" "$mtu" "$outfile"
+	toml_kv_int "sndwnd" "$sndwnd" "$outfile"
+	toml_kv_int "rcvwnd" "$rcvwnd" "$outfile"
+	toml_kv_int "data_shard" "$datashard" "$outfile"
+	toml_kv_int "parity_shard" "$parityshard" "$outfile"
+	toml_kv_int "dscp" "$dscp" "$outfile"
+	toml_kv_int "nodelay" "$nodelay" "$outfile"
+	toml_kv_int "interval" "$interval" "$outfile"
+	toml_kv_int "resend" "$resend" "$outfile"
+	toml_kv_int "nc" "$nc" "$outfile"
+	toml_kv_int "loss_ctrl" "$lossctrl" "$outfile"
+	toml_kv_int "pacing" "$pacing" "$outfile"
+	toml_kv_int "fec" "$fec" "$outfile"
+	toml_kv_int "sock_buf" "$sockbuf" "$outfile"
+	toml_kv_int "keepalive" "$keepalive" "$outfile"
+	toml_kv_int "conn_timeout" "$conntimeout" "$outfile"
+	toml_kv_str "egress_proxy" "$egress_proxy" "$outfile"
+	toml_kv_int "egress_fallback_direct" "$egress_fallback_direct" "$outfile"
+	toml_kv_int "allow_legacy_unauth" "$allow_legacy_unauth" "$outfile"
 
 	return 0
 }
 
 start_daemon() {
 	local cfgtype="$1"
+	local conftoml="$confdir/$cfgtype.toml"
+	local inst_enabled=0
+
+	config_get_bool inst_enabled "$cfgtype" enabled 0
+	if [ "$inst_enabled" -ne 1 ]; then
+		rm -f "$conftoml"
+		return 0
+	fi
+
 	local bin="$bindir/xkcp_$cfgtype"
 	[ -x "$bin" ] || bin="$bindir/xkcptun-$cfgtype"
 	[ -x "$bin" ] || return
 
-	local conftoml="$confdir/$cfgtype.toml"
 	rm -f "$conftoml"
+	: > "$conftoml"
+	chmod 0600 "$conftoml"
 
 	local mon_port=9086
 	[ "$cfgtype" = "server" ] && mon_port=9087
@@ -125,13 +163,21 @@ syslog = true
 mon_port = $mon_port
 EOF
 
+	local global_err=0
 	# Append global parameters if configured
 	append_global_match() {
 		local cfg="$1"
 		local match="$2"
-		[ "$cfg" = "$match" ] && append_toml_global "$cfg" "$match" "$conftoml"
+		if [ "$cfg" = "$match" ] && ! append_toml_global "$cfg" "$match" "$conftoml"; then
+			global_err=1
+		fi
 	}
 	config_foreach append_global_match global "$cfgtype"
+
+	if [ "$global_err" -ne 0 ]; then
+		rm -f "$conftoml"
+		return 1
+	fi
 
 	local count=0
 	append_section() {
@@ -144,22 +190,9 @@ EOF
 
 	config_foreach append_section "$cfgtype"
 
-	if [ "$cfgtype" = "client" ]; then
-		local cli_enabled
-		config_get_bool cli_enabled client enabled 0
-		if [ "$cli_enabled" -ne 1 ] || [ "$count" -eq 0 ]; then
-			rm -f "$conftoml"
-			return
-		fi
-	fi
-
-	if [ "$cfgtype" = "server" ]; then
-		local srv_enabled
-		config_get_bool srv_enabled server enabled 0
-		if [ "$srv_enabled" -ne 1 ]; then
-			rm -f "$conftoml"
-			return
-		fi
+	if [ "$cfgtype" = "client" ] && [ "$count" -eq 0 ]; then
+		rm -f "$conftoml"
+		return 0
 	fi
 
 	procd_open_instance "$cfgtype"
@@ -171,13 +204,17 @@ EOF
 }
 
 start_service() {
+	local old_umask
+
 	mkdir -p "$confdir"
 	# generated TOML files contain the pre-shared key: keep them private
 	chmod 0700 "$confdir"
+	old_umask=$(umask)
 	umask 077
 	config_load xkcptun
 	start_daemon server
 	start_daemon client
+	umask "$old_umask"
 }
 
 stop_service() {
@@ -238,7 +275,10 @@ validate_common_options() {
 		'conntimeout:uinteger' \
 		'key:string' \
 		'syslog:bool:1' \
-		'user:string'
+		'user:string' \
+		'egress_proxy:string' \
+		'egress_fallback_direct:bool' \
+		'allow_legacy_unauth:bool'
 }
 
 validate_global_options() {
@@ -253,8 +293,12 @@ validate_server_options() {
 	validate_common_options server "$1" "$2" 1 \
 		'local_interface:string:eth0' \
 		'local_port:port:9089' \
+		'proto:or("tcp", "udp", "both")' \
+		'proxy_type:or("forward", "redir", "socks5")' \
 		'target_addr:host' \
-		'target_port:port'
+		'target_port:port' \
+		'remote_addr:host' \
+		'remote_port:port'
 }
 
 validate_client_options() {
