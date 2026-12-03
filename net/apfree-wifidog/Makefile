@@ -12,9 +12,9 @@ PKG_RELEASE:=1
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/liudf0716/apfree-wifidog.git
-PKG_SOURCE_DATE:=2026-11-26
-PKG_SOURCE_VERSION:=bd7bb0236b580458fc2b66afd6bb4605c806a11a
-PKG_MIRROR_HASH:=a661bf403cb119298e7eb2591bc89979922cedeb2e7d9d8f54d215333fecab54
+PKG_SOURCE_DATE:=2026-12-03
+PKG_SOURCE_VERSION:=fefdfa2c45e19437912eb5a3872793bd9a8fcb60
+PKG_MIRROR_HASH:=7a62dc72c024c595a9c253d30c6ba83d87a0f4887499c57d661d325650bfc879
 
 PKG_MAINTAINER:=Dengfeng Liu <liudf0716@gmail.com>
 PKG_LICENSE:=GPL-3.0-or-later
@@ -27,7 +27,7 @@ define Package/apfree-wifidog
   SUBMENU:=Captive Portals
   SECTION:=net
   CATEGORY:=Network
-	DEPENDS:=+zlib +libjson-c +libevent2 +libevent2-openssl +libuci \
+	DEPENDS:=+zlib +libjson-c +libevent2 +libevent2-openssl +libevent2-pthreads +libuci \
 						+openssl-util +libnetfilter-queue +conntrack +libmosquitto \
 						+libnftnl +libmnl +libbpf
   TITLE:=Apfree's wireless captive portal solution
