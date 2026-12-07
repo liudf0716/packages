@@ -29,12 +29,15 @@ Enforces:
 
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import argparse
 import os
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 CHAWRT_PKGS = [

@@ -13,17 +13,22 @@ confdir=/var/etc/xkcptun
 bindir=/usr/bin
 
 toml_escape() {
-	TOML_RAW="$1" awk 'BEGIN {
+	LC_ALL=C TOML_RAW="$1" awk 'BEGIN {
+		for (i = 1; i < 32; i++) esc[sprintf("%c", i)] = sprintf("\\u%04x", i)
+		esc[sprintf("%c", 127)] = "\\u007f"
+		esc["\\"] = "\\\\"
+		esc["\""] = "\\\""
+		esc["\b"] = "\\b"
+		esc["\t"] = "\\t"
+		esc["\n"] = "\\n"
+		esc["\f"] = "\\f"
+		esc["\r"] = "\\r"
 		s = ENVIRON["TOML_RAW"]
 		out = ""
-		for (i = 1; i <= length(s); i++) {
+		n = length(s)
+		for (i = 1; i <= n; i++) {
 			ch = substr(s, i, 1)
-			if (ch == "\\") out = out "\\\\"
-			else if (ch == "\"") out = out "\\\""
-			else if (ch == "\r") out = out "\\r"
-			else if (ch == "\n") out = out "\\n"
-			else if (ch == "\t") out = out "\\t"
-			else out = out ch
+			out = out ((ch in esc) ? esc[ch] : ch)
 		}
 		printf "%s", out
 	}'
@@ -34,10 +39,17 @@ toml_kv_str() {
 }
 
 toml_kv_int() {
-	case "$2" in
-		''|*[!0-9]*) return 0 ;;
+	local val="$2"
+	case "$val" in
+		''|*[!0123456789]*) return 0 ;;
 	esac
-	printf '%s = %s\n' "$1" "$2" >> "$3"
+	while :; do
+		case "$val" in
+			0?*) val="${val#0}" ;;
+			*) break ;;
+		esac
+	done
+	printf '%s = %s\n' "$1" "$val" >> "$3"
 }
 
 append_toml_global() {

@@ -29,11 +29,14 @@ Covers:
 
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import json
 import os
 import stat
 import subprocess
-import sys
 import tempfile
 import tomllib
 import unittest
@@ -273,8 +276,10 @@ class PackagesInitTests(unittest.TestCase):
                     ".type": "xfrpc",
                     "enabled": "1",
                     "server_addr": "frp.example.com",
-                    "server_port": "7000",
-                    "token": 'tok"with\\slash',
+                    "server_port": "07000",
+                    "heartbeat_interval": "00",
+                    "heartbeat_timeout": "-08",
+                    "token": 'tok"with\\slash\x08\x0c\x01\x1f\x7f',
                     "tcp_mux": "0",
                     "tls_enable": "1",
                 },
@@ -282,14 +287,14 @@ class PackagesInitTests(unittest.TestCase):
                     ".type": "http",
                     "enabled": "1",
                     "local_ip": "127.0.0.1",
-                    "local_port": "8080",
+                    "local_port": "08080",
                     "custom_domains": ["app.example.com"],
                     "http_user": "admin",
-                    "http_pwd": 'pw"quote\\1',
+                    "http_pwd": 'pw"quote\\1\t\n\r\x0b',
                     "request_headers": ["X-From=ChaWRT\"Node"],
                     "use_encryption": "1",
                     "use_compression": "1",
-                    "start_time": "8",
+                    "start_time": "08",
                     "end_time": "22",
                 },
                 "plug01": {
@@ -314,11 +319,15 @@ class PackagesInitTests(unittest.TestCase):
         self.assertEqual(mode, 0o600)
 
         parsed = tomllib.loads(toml_path.read_text(encoding="utf-8"))
-        self.assertEqual(parsed["auth"]["token"], 'tok"with\\slash')
+        self.assertEqual(parsed["serverPort"], 7000)
+        self.assertEqual(parsed["transport"]["heartbeatInterval"], 0)
+        self.assertNotIn("heartbeatTimeout", parsed["transport"])
+        self.assertEqual(parsed["auth"]["token"], 'tok"with\\slash\x08\x0c\x01\x1f\x7f')
         self.assertIs(parsed["transport"]["tcpMux"], False)
 
         web = next(p for p in parsed["proxies"] if p["name"] == "web01")
-        self.assertEqual(web["httpPassword"], 'pw"quote\\1')
+        self.assertEqual(web["localPort"], 8080)
+        self.assertEqual(web["httpPassword"], 'pw"quote\\1\t\n\r\x0b')
         self.assertEqual(web["requestHeaders"]["set"]["X-From"], 'ChaWRT"Node')
         # Verify requestHeaders did NOT swallow subsequent proxy keys!
         self.assertIs(web["transport"]["useEncryption"], True)
@@ -342,8 +351,11 @@ class PackagesInitTests(unittest.TestCase):
                     ".type": "global",
                     "enabled": "1",
                     "remote_addr": "198.51.100.10",
-                    "remote_port": "9089",
-                    "key": 'kcp"sec\\ret',
+                    "remote_port": "09089",
+                    "mtu": "01400",
+                    "dscp": "00",
+                    "keepalive": "007",
+                    "key": 'kcp"sec\\ret\x08\x0c\x01\x1f\x7f',
                     "mode": "fast3",
                     "egress_proxy": "socks5://127.0.0.1:1080",
                     "egress_fallback_direct": "1",
@@ -377,7 +389,11 @@ class PackagesInitTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(client_toml.stat().st_mode), 0o600)
 
         parsed = tomllib.loads(client_toml.read_text(encoding="utf-8"))
-        self.assertEqual(parsed["global"]["key"], 'kcp"sec\\ret')
+        self.assertEqual(parsed["global"]["remote_port"], 9089)
+        self.assertEqual(parsed["global"]["mtu"], 1400)
+        self.assertEqual(parsed["global"]["dscp"], 0)
+        self.assertEqual(parsed["global"]["keepalive"], 7)
+        self.assertEqual(parsed["global"]["key"], 'kcp"sec\\ret\x08\x0c\x01\x1f\x7f')
         self.assertEqual(parsed["global"]["egress_proxy"], "socks5://127.0.0.1:1080")
         self.assertEqual(parsed["global"]["egress_fallback_direct"], 1)
         # xkcptun 1.12.587 removed UDP v1 compat: the init must never emit allow_legacy_udp

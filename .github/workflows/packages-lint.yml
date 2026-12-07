@@ -27,7 +27,8 @@ jobs:
             sudo apt-get install -y -qq shellcheck python3
           }
 
-      - name: Run package linter and offline init tests
+      - name: Run package linter, unit tests, and property tests
         run: |
           python3 ./scripts/lint-packages.py
           python3 ./scripts/test-packages-init.py
+          python3 ./scripts/test_packages_props.py

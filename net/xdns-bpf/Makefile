@@ -50,7 +50,8 @@ endef
 
 CMAKE_OPTIONS += \
 	-DXDNS_BUILD_BPF=OFF \
-	-DCLANG_PATH=FALSE
+	-DCLANG_PATH=FALSE \
+	-DBUILD_TESTING=OFF
 
 define Build/Compile
 	$(call Build/Compile/Default)
