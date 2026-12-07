@@ -12,6 +12,8 @@ PKG_RELEASE:=1
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/liudf0716/xdns-bpf.git
+# NOTE: Bump PKG_SOURCE_VERSION + PKG_MIRROR_HASH (via update-pkg-hash.sh) once
+# upstream xdns-bpf PR (-DXDNS_BUILD_BPF=OFF & fixed-width map ABI) is merged.
 PKG_SOURCE_DATE:=2026-11-30
 PKG_SOURCE_VERSION:=afd8179bda168df75cdb0b696e9d6af984356e10
 PKG_MIRROR_HASH:=2188173f77844cc51e84bee458e7307a5fc19a25bd1f6a992f318c9e97b07212
@@ -46,7 +48,10 @@ define Package/xdns-bpf/conffiles
 /etc/xdns/static_ips.txt
 endef
 
-CMAKE_OPTIONS += -DCLANG_PATH=FALSE
+CMAKE_OPTIONS += \
+	-DXDNS_BUILD_BPF=OFF \
+	-DCLANG_PATH=FALSE \
+	-DBUILD_TESTING=OFF
 
 define Build/Compile
 	$(call Build/Compile/Default)

@@ -29,7 +29,11 @@ handle_gateway() {
 
 	# Get gateway_id from gateway_name if not set
 	if [ -z "$gateway_id" ]; then
-		gateway_id=$(ifconfig "$gateway_name" | awk '/HWaddr/ {print toupper($5)}' | tr -d ':')
+		if [ -r "/sys/class/net/$gateway_name/address" ]; then
+			gateway_id=$(tr 'a-f' 'A-F' < "/sys/class/net/$gateway_name/address" | tr -d ':')
+		elif command -v ifconfig >/dev/null 2>&1; then
+			gateway_id=$(ifconfig "$gateway_name" 2>/dev/null | awk '/HWaddr/ {print toupper($5)}' | tr -d ':')
+		fi
 		if [ -z "$gateway_id" ]; then
 			echo "Failed to get gateway_id for $gateway_name" >&2
 			return
@@ -40,20 +44,37 @@ handle_gateway() {
 
 	# If gateway_subnetv4 is not configured in UCI, detect it from interface
 	if [ -z "$gateway_subnetv4" ]; then
-		local gateway_ipv4=$(ifconfig "$gateway_name" | awk '/inet addr:/ {print $2}' | cut -d: -f2)
-		local gateway_maskv4=$(ifconfig "$gateway_name" | awk '/Mask:/ {print $4}' | cut -d: -f2)
-		[ -z "$gateway_ipv4" ] && echo "Failed to get gateway_ipv4 for $gateway_name" >&2 && return
-		[ -z "$gateway_maskv4" ] && echo "Failed to get gateway_maskv4 for $gateway_name" >&2 && return
+		local cidr=""
+		if command -v ip >/dev/null 2>&1; then
+			cidr=$(ip -4 -o addr show dev "$gateway_name" 2>/dev/null | awk 'NR==1 {print $4}')
+		fi
+		if [ -n "$cidr" ]; then
+			gateway_subnetv4="$cidr"
+		elif command -v ifconfig >/dev/null 2>&1; then
+			local gateway_ipv4 gateway_maskv4 mask_bits
+			gateway_ipv4=$(ifconfig "$gateway_name" 2>/dev/null | awk '/inet addr:/ {print $2}' | cut -d: -f2)
+			gateway_maskv4=$(ifconfig "$gateway_name" 2>/dev/null | awk '/Mask:/ {print $4}' | cut -d: -f2)
+			[ -z "$gateway_ipv4" ] && echo "Failed to get gateway_ipv4 for $gateway_name" >&2 && return
+			[ -z "$gateway_maskv4" ] && echo "Failed to get gateway_maskv4 for $gateway_name" >&2 && return
 
-		# change the gateway_ip4/gateway_maskv4 to CIDR format
-		local mask_bits=0
-		local mask_value=$(printf '%d' "0x$(echo $gateway_maskv4 | tr '.' ' ' | awk '{printf "%02x%02x%02x%02x",$1,$2,$3,$4}')")
-		while [ $mask_value -ne 0 ]; do
-			mask_bits=$((mask_bits + (mask_value & 1)))
-			mask_value=$((mask_value >> 1))
-		done
-		gateway_subnetv4="$gateway_ipv4/$mask_bits"
-		
+			# Convert dotted IPv4 netmask to CIDR prefix length without 32-bit shell overflow
+			mask_bits=$(printf '%s\n' "$gateway_maskv4" | awk -F. '{
+				b = 0
+				for (i = 1; i <= 4; i++) {
+					v = $i + 0
+					while (v > 0) {
+						b += v % 2
+						v = int(v / 2)
+					}
+				}
+				print b
+			}')
+			gateway_subnetv4="$gateway_ipv4/$mask_bits"
+		else
+			echo "Failed to get gateway_subnetv4 for $gateway_name" >&2
+			return
+		fi
+
 		uci set wifidogx."$section".gateway_subnetv4="$gateway_subnetv4"
 		uci commit wifidogx
 	fi
@@ -83,9 +104,30 @@ prepare_common_settings() {
 	printf "EnableAntiNat %s\n" "$enable_anti_nat" >> "$CONFIGFILE"
 	printf "TTLValues %s\n" "$ttl_values" >> "$CONFIGFILE"
 	printf "DisablePortalAuth %s\n" "$disable_portal_auth" >> "$CONFIGFILE"
+	if [ "$tls_insecure" = "1" ] && [ -r "$PROG" ] && tr '\0' '\n' < "$PROG" 2>/dev/null | LC_ALL=C grep -q -i "tlsinsecure"; then
+		printf "TlsInsecure 1\n" >> "$CONFIGFILE"
+	fi
 	printf "EnablePrivilegedOps %s\n" "$enable_privileged_ops" >> "$CONFIGFILE"
+	if [ "$enable_privileged_ops" = "1" ] && [ -z "$privileged_ops_secret" ]; then
+		if command -v openssl >/dev/null 2>&1; then
+			privileged_ops_secret=$(openssl rand -hex 16 2>/dev/null)
+		fi
+		if [ -z "$privileged_ops_secret" ] && [ -r /proc/sys/kernel/random/uuid ]; then
+			privileged_ops_secret=$(tr -d '-\n' < /proc/sys/kernel/random/uuid 2>/dev/null)
+		fi
+		if [ -z "$privileged_ops_secret" ] && [ -r /dev/urandom ]; then
+			if command -v hexdump >/dev/null 2>&1; then
+				privileged_ops_secret=$(dd if=/dev/urandom bs=16 count=1 2>/dev/null | hexdump -v -e '1/1 "%02x"' 2>/dev/null)
+			elif command -v od >/dev/null 2>&1; then
+				privileged_ops_secret=$(dd if=/dev/urandom bs=16 count=1 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n')
+			fi
+		fi
+		if [ -n "$privileged_ops_secret" ]; then
+			uci set wifidogx.common.privileged_ops_secret="$privileged_ops_secret"
+			uci commit wifidogx
+		fi
+	fi
 	[ -n "$privileged_ops_secret" ] && printf "PrivilegedOpsSecret %s\n" "$privileged_ops_secret" >> "$CONFIGFILE"
-	printf "TlsInsecure %s\n" "$tls_insecure" >> "$CONFIGFILE"
 
 	[ -n "$anti_nat_permit_macs" ] && printf "AntiNatPermitMACs %s\n" "$anti_nat_permit_macs" >> "$CONFIGFILE"
 	
@@ -217,31 +259,39 @@ prepare_longconn_settings() {
 
 prepare_external_interface() {
 	[ -z "$external_interface" ] && echo "No ExternalInterface " >&2 && return
-	local external_interface_name
+	local external_interface_name=""
 
-	. /lib/functions/network.sh
-	if ! network_get_device external_interface_name "$external_interface"; then
-		external_interface_name=$(ubus call network.interface."$external_interface" status 2>/dev/null | jsonfilter -e '@.l3_device' -e '@.device' | head -n 1)
+	if [ -r /lib/functions/network.sh ]; then
+		. /lib/functions/network.sh
+		network_flush_cache
+		network_get_device external_interface_name "$external_interface" || \
+			network_get_physdev external_interface_name "$external_interface"
 	fi
-	[ -z "$external_interface_name" ] && external_interface_name=$(uci -q get network."$external_interface".device)
+
+	if [ -z "$external_interface_name" ] && command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
+		local ifstatus
+		ifstatus=$(ubus call network.interface."$external_interface" status 2>/dev/null)
+		if [ -n "$ifstatus" ]; then
+			external_interface_name=$(printf '%s' "$ifstatus" | jsonfilter -e '@.l3_device' 2>/dev/null)
+			[ -z "$external_interface_name" ] && external_interface_name=$(printf '%s' "$ifstatus" | jsonfilter -e '@.device' 2>/dev/null)
+		fi
+	fi
+
+	if [ -z "$external_interface_name" ]; then
+		external_interface_name=$(uci -q get network."$external_interface".device 2>/dev/null)
+	fi
 
 	[ -z "$external_interface_name" ] && echo "Failed to get device name for $external_interface" >&2 && return
-  
+
 	printf "ExternalInterface %s\n" "$external_interface_name" >> "$CONFIGFILE"
 }
 
 prepare_wifidog_conf() {
-	local old_umask
-	old_umask=$(umask)
-	umask 077
-	[ -f "$CONFIGFILE" ] && rm -f "$CONFIGFILE"
+	rm -f "$CONFIGFILE"
+	: > "$CONFIGFILE"
+	chmod 0600 "$CONFIGFILE"
 	local auth_server_mode_value='"cloud", "bypass", "local"'
-	
-	# 获取选中的认证服务器
-	local selected_auth_server
-	selected_auth_server=$(uci get wifidogx.common.selected_auth_server 2>/dev/null)
-	
-    
+
 	uci_validate_section "$NAME" "$NAME" common \
 		'enabled:bool:0' \
 		"auth_server_mode:or($auth_server_mode_value)" \
@@ -266,10 +316,10 @@ prepare_wifidog_conf() {
 		'enable_anti_nat:bool:0' \
 		'enable_privileged_ops:bool:0' \
 		'privileged_ops_secret:string' \
-		'tls_insecure:bool:1' \
 		'ttl_values:string:64,128' \
 		'anti_nat_permit_macs:string' \
 		'disable_portal_auth:bool:0' \
+		'tls_insecure:bool:0' \
 		'ap_device_id:string' \
 		'ap_mac_address:string' \
 		'ap_longitude:string' \
@@ -286,7 +336,6 @@ prepare_wifidog_conf() {
 	prepare_device_info
 	config_foreach handle_gateway gateway
 	prepare_common_settings
-	umask "$old_umask"
 	return 0
 }
 
@@ -294,19 +343,31 @@ service_triggers() {
 	procd_add_reload_trigger "wifidogx"
 	procd_add_reload_interface_trigger "wan"
 	procd_add_reload_interface_trigger "wwan"
+	local ext_if
+	ext_if=$(uci -q get wifidogx.common.external_interface 2>/dev/null)
+	if [ -n "$ext_if" ] && [ "$ext_if" != "wan" ] && [ "$ext_if" != "wwan" ]; then
+		procd_add_reload_interface_trigger "$ext_if"
+	fi
 }
 
 start_service() {
-	config_load "$NAME"
-
 	local enabled=0
+	local old_umask rc
+
+	config_load "$NAME"
 	config_get_bool enabled common enabled 0
+
 	if [ "$enabled" -eq 0 ]; then
 		echo "wifidogx is disabled, exit..." >&2
 		return 0
 	fi
 
-	prepare_wifidog_conf || return 1
+	old_umask=$(umask)
+	umask 077
+	prepare_wifidog_conf
+	rc=$?
+	umask "$old_umask"
+	[ "$rc" -eq 0 ] || return 1
 
 	procd_open_instance
 	procd_set_param command "$PROG" -c "$CONFIGFILE" -s -f -d "$log_level"

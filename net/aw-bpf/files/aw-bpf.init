@@ -274,15 +274,15 @@ sync_host_qos() {
 		# Ensure key exists in map first
 		"$ctl" "$type" add "$target" >/dev/null 2>&1 || true
 
-		local args="$type update $target downrate $downrate uprate $uprate"
+		set -- "$type" update "$target" downrate "$downrate" uprate "$uprate"
 		if [ "$time_enable" = "1" ]; then
-			[ -n "$weekdays" ] && args="$args --weekdays $weekdays"
-			[ -n "$timestart" ] && [ -n "$timestop" ] && args="$args --timestart $timestart --timestop $timestop"
+			[ -n "$weekdays" ] && set -- "$@" --weekdays "$weekdays"
+			[ -n "$timestart" ] && [ -n "$timestop" ] && set -- "$@" --timestart "$timestart" --timestop "$timestop"
 		else
-			args="$args --notime"
+			set -- "$@" --notime
 		fi
 
-		$ctl $args >/dev/null 2>&1 || true
+		"$ctl" "$@" >/dev/null 2>&1 || true
 	}
 	config_foreach apply_host_rule "host"
 }
@@ -338,10 +338,14 @@ sync_fastpath() {
 	else
 		resolve_lan_ifaces
 		resolve_wan_ifaces
-		local lan_dev=$(echo $AW_BPF_LAN_IFACES | awk '{print $1}')
-		local wan_dev=$(echo $AW_BPF_WAN_IFACES | awk '{print $1}')
+		local lan_dev wan_dev
+		lan_dev=$(echo "$AW_BPF_LAN_IFACES" | awk '{print $1}')
+		wan_dev=$(echo "$AW_BPF_WAN_IFACES" | awk '{print $1}')
 		echo "Disabling FastPath..." >&2
-		"$ctl" fastpath disable "$lan_dev" "$wan_dev" >/dev/null 2>&1 || true
+		if [ -n "$lan_dev" ] && [ -n "$wan_dev" ]; then
+			"$ctl" fastpath disable "$lan_dev" "$wan_dev" >/dev/null 2>&1 || true
+		fi
+		"$ctl" fastpath disable >/dev/null 2>&1 || true
 	fi
 }
 
@@ -442,10 +446,9 @@ cleanup_bpf_resources() {
 	rm -rf /sys/fs/bpf/aw/dns_* 2>/dev/null
 	rm -f /var/run/aw-bpf.dns_xdp.md5 2>/dev/null
 
-	local ctl=$(command -v aw-bpfctl 2>/dev/null || which aw-bpfctl 2>/dev/null || echo "/usr/bin/aw-bpfctl")
+	local ctl ldev wdev
+	ctl=$(command -v aw-bpfctl 2>/dev/null || which aw-bpfctl 2>/dev/null || echo "/usr/bin/aw-bpfctl")
 	if [ -x "$ctl" ]; then
-		resolve_lan_ifaces
-		resolve_wan_ifaces
 		for ldev in $AW_BPF_LAN_IFACES; do
 			for wdev in $AW_BPF_WAN_IFACES; do
 				"$ctl" fastpath disable "$ldev" "$wdev" >/dev/null 2>&1 || true
@@ -589,8 +592,17 @@ reload_network() {
 	resolve_lan_ifaces
 	for iface in $AW_BPF_LAN_IFACES; do
 		if [ -e "/sys/class/net/$iface" ]; then
-			if ! tc filter show dev "$iface" ingress 2>/dev/null | grep -q "tc_ingress" || \
-			   ! tc filter show dev "$iface" egress 2>/dev/null | grep -q "tc_egress"; then
+			local lan_ingress lan_egress need_lan_attach=0
+			lan_ingress=$(tc filter show dev "$iface" ingress 2>/dev/null)
+			lan_egress=$(tc filter show dev "$iface" egress 2>/dev/null)
+			if ! printf '%s\n' "$lan_ingress" | grep -qE "aw-bpf|tc_ingress"; then
+				need_lan_attach=1
+			elif ! printf '%s\n' "$lan_egress" | grep -qE "aw-bpf|pref 20 "; then
+				need_lan_attach=1
+			elif [ -f /lib/bpf/dns-bpf.o ] && ! printf '%s\n' "$lan_egress" | grep -qE "dns-bpf|pref 15 "; then
+				need_lan_attach=1
+			fi
+			if [ "$need_lan_attach" = "1" ]; then
 				echo "Re-attaching aw-bpf TC to LAN interface $iface..." >&2
 				attach_tc_programs "$iface" || true
 			fi
@@ -600,8 +612,15 @@ reload_network() {
 	resolve_wan_ifaces
 	for iface in $AW_BPF_WAN_IFACES; do
 		if [ -e "/sys/class/net/$iface" ]; then
-			if ! tc filter show dev "$iface" ingress 2>/dev/null | grep -q "tc_ingress" || \
-			   ! tc filter show dev "$iface" egress 2>/dev/null | grep -q "tc_egress"; then
+			local wan_ingress wan_egress need_wan_attach=0
+			wan_ingress=$(tc filter show dev "$iface" ingress 2>/dev/null)
+			wan_egress=$(tc filter show dev "$iface" egress 2>/dev/null)
+			if ! printf '%s\n' "$wan_ingress" | grep -qE "aw-bpf|tc_ingress"; then
+				need_wan_attach=1
+			elif ! printf '%s\n' "$wan_egress" | grep -qE "aw-bpf|tc_egress"; then
+				need_wan_attach=1
+			fi
+			if [ "$need_wan_attach" = "1" ]; then
 				echo "Re-attaching aw-bpf TC to WAN interface $iface..." >&2
 				attach_tc_programs "$iface" || true
 			fi
